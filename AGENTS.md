@@ -30,6 +30,7 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
+- Tracker header, navigation, and AI actions use the shared Button component; keeps focus, disabled, and theme states consistent.
 - Brand strings (name, titles) come only from `src/lib/brand.ts`; pages import `BRAND` instead of hardcoding — keeps renames to one file.
 - Game facts and the seed update log live in `src/lib/game-data.ts`; the preset knowledge base (Sammy, obtain methods, timeline, mutations, codes) lives in `src/lib/brainrot-db.ts`; live data (player count, AI web answers via Lovable AI Gateway with google_search) comes from server functions in `src/lib/game.functions.ts` — keeps keys server-side.
 - Colors are oklch tokens in `src/styles.css` with `:root,.dark` and `.light` blocks; the theme toggle flips the `<html>` class and saves to localStorage (an inline head script applies it before paint) — components must use tokens only so both themes work.
