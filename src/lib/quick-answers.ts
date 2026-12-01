@@ -302,6 +302,7 @@ function bestObtainableOGAnswer(): string {
   return `${best[0]} (${best[2]}) with ${best[6] ? best[6].toLocaleString() : "unpublished"} exist (${best[4] || "Red Carpet spawn"}).`;
 }
 function answerFromUpdates(question: string): string | null {
+  if (!/\b(updates?|patch(?:es)?|changelog)\b/i.test(question)) return null;
   const ignored = new Set([
     "who", "what", "when", "where", "why", "how",
     "did", "does", "is", "was", "were", "the", "a",

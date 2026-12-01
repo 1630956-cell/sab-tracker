@@ -30,6 +30,7 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
+- Successful AI replies pass through the shared answer formatter on local, curated, cached, and generated paths; keeps output consistent without changing verified source data or safety refusals.
 - Tracker header, navigation, and AI actions use the shared Button component; keeps focus, disabled, and theme states consistent.
 - Brand strings (name, titles) come only from `src/lib/brand.ts`; pages import `BRAND` instead of hardcoding — keeps renames to one file.
 - Game facts and the seed update log live in `src/lib/game-data.ts`; the preset knowledge base (Sammy, obtain methods, timeline, mutations, codes) lives in `src/lib/brainrot-db.ts`; live data (player count, AI web answers via Lovable AI Gateway with google_search) comes from server functions in `src/lib/game.functions.ts` — keeps keys server-side.
