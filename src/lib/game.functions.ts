@@ -248,7 +248,7 @@ ANTI-HALLUCINATION & TRUTH RULES:
 - If a brainrot matching the requested trait/theme does not exist in the specified container, output "none".
 - NEVER invent, translate, or fabricate Brainrots (never make up names like "casitabicicletita").
 CONTAINER DROPS (AUTHORITATIVE):
-- Secret Lucky Block: ${BRAINROT_DB.secretLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Secret Lucky Block: ${CONTAINER_DROPS.secretLuckyBlock.map((d: any) => `${d.name} (${d.visual ? `${d.visual}, ` :
 - Skull Lucky Block: ${CONTAINER_DROPS.skullLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
 - Summer Lucky Block: ${CONTAINER_DROPS.summerLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
 - Heart Lucky Block: ${CONTAINER_DROPS.heartLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
