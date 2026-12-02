@@ -4,12 +4,12 @@ type Status = "confirmed" | "expected" | "unconfirmed";
 
 export const CONTAINER_DROPS = {
   secretLuckyBlock: [
-    { name: "Celestial Pegasus", income: "$175M/s", chance: "0.05%" },
+    { name: "Celestial Pegasus", income: "$175M/s", chance: "0.05%", visual: "winged horse" },
     { name: "La Secret Combinasion", income: "$95M/s", chance: "0.5%" },
-    { name: "Spaghetti Tualetti", income: "$60M/s", chance: "1%" },
-    { name: "Esok Sekolah", income: "$30M/s", chance: "3%" },
-    { name: "Pot Hotspot", income: "$2.5M/s", chance: "21%" },
-    { name: "Torrtuginni Dragonfrutini", income: "$350K/s", chance: "74.45%" },
+    { name: "Spaghetti Tualetti", income: "$60M/s", chance: "1%", visual: "toilet pasta" },
+    { name: "Esok Sekolah", income: "$30M/s", chance: "3%", visual: "humanoid schoolhouse / house building" },
+    { name: "Pot Hotspot", income: "$2.5M/s", chance: "21%", visual: "cooking pot" },
+    { name: "Torrtuginni Dragonfrutini", income: "$350K/s", chance: "74.45%", visual: "dragonfruit turtle" },
   ],
   skullLuckyBlock: [
     { name: "Dragon Skeletonini", income: "$325M/s" },
