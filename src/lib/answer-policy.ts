@@ -1,6 +1,14 @@
-/** Policies for shared answer storage and time-sensitive questions. */
+/** Policies for shared answer storage and time-sensitive or deep-lookup questions. */
 export function needsFreshInformation(prompt: string): boolean {
-  return /\b(active|working|current|currently|latest|newest|upcoming|next|today|tonight|right now|live|leaks?|leaked|rumou?rs?|player count|latest tweet|announcement)\b/i.test(prompt);
+  const p = prompt.toLowerCase();
+
+  // Instant local overrides: Sammy personal facts & riddles never need web search
+  if (/\b(cat|taco|creator|owner|birthday|do big studios|nova|carne asada)\b/i.test(p)) {
+    return false;
+  }
+
+  // Trigger web search for leaks, live stats, codes, or container drops/obtains
+  return /\b(active|working|current|currently|latest|newest|upcoming|next|today|tonight|right now|live|leaks?|leaked|rumou?rs?|player count|latest tweet|announcement|lucky\s*block|pot|fuse|machine|ritual|drop|obtain|how\s+to\s+get|where\s+to\s+find|chest|crate|spin)\b/i.test(p);
 }
 
 /** Shared answers are safe only for standalone, non-live questions. */
