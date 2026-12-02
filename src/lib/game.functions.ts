@@ -247,8 +247,7 @@ if (canUseSharedAnswerStores(hasHistory, needsSearch)) {
         ...(needsSearch ? { tools: [{ type: "google_search" }] } : {}),
         messages: [
           {
-            role: "system",
-            conten        messages: [
+                    messages: [
           {
             role: "system",
             content: `You are the expert AI for the Roblox game "Steal a Brainrot" (created by SpyderSammy / Do Big Studios).
@@ -280,10 +279,9 @@ ${getQuestionDataContext(data.prompt)}`,
             ? [{ role: "user" as const, content: `Prior conversation:\n${data.history.map((item) => `${item.role === "assistant" ? "Sammy" : "User"}: ${item.content}`).join("\n")}\nCurrent question: ${data.prompt}` }]
             : [{ role: "user" as const, content: data.prompt }]),
         ],
-
-        ],
       }),
     }).catch(() => null);
+
 
     if (!r) return { text: null, error: "The AI service did not respond in time. Please try again." };
 
