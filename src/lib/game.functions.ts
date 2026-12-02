@@ -245,8 +245,7 @@ if (canUseSharedAnswerStores(hasHistory, needsSearch)) {
         stream: false,
         reasoning_effort: "low",
         ...(needsSearch ? { tools: [{ type: "google_search" }] } : {}),
-        messages: [
-          // ✅ Should be:
+        
         messages: [
           {
             role: "system",
