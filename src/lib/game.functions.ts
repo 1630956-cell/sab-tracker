@@ -246,8 +246,8 @@ if (canUseSharedAnswerStores(hasHistory, needsSearch)) {
         reasoning_effort: "low",
         ...(needsSearch ? { tools: [{ type: "google_search" }] } : {}),
         messages: [
-          {
-                    messages: [
+          // ✅ Should be:
+        messages: [
           {
             role: "system",
             content: `You are the expert AI for the Roblox game "Steal a Brainrot" (created by SpyderSammy / Do Big Studios).
