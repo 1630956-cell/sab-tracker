@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { GAME } from "./game-data";
-import { DB as BRAINROT_DB } from "./brainrot-db";
+import { DB as BRAINROT_DB, CONTAINER_DROPS } from "./brainrot-db";
 import { retrieveAiContext } from "./ai-retrieval";
 import { quickAnswer, shouldDelegateToAi, getQuestionDataContext } from "./quick-answers";
 import { guard, isOffensive, RepeatTracker } from "./abuse-guard";
@@ -21,7 +21,6 @@ function getSupabaseCacheClient(): SupabaseClient | null {
   if (supabaseCacheClient !== undefined) return supabaseCacheClient;
 
   const url = process.env["SUPABASE_URL"] ?? process.env["NEXT_PUBLIC_SUPABASE_URL"];
-  // Keep service/secret keys on the server only. Never use an anon key for writes.
   const key = process.env["SUPABASE_SECRET_KEY"] ?? process.env["SUPABASE_SERVICE_ROLE_KEY"];
   if (!url || !key) {
     supabaseCacheClient = null;
@@ -107,7 +106,6 @@ async function getCachedAnswer(prompt: string): Promise<string | null> {
     saveMemoryCachedAnswer(prompt, data.answer);
     return data.answer;
   } catch {
-    // Supabase is an optional enhancement; AI can still work without it.
     return null;
   }
 }
@@ -126,7 +124,7 @@ async function saveCachedAnswer(prompt: string, text: string): Promise<void> {
       { onConflict: "prompt" },
     );
   } catch {
-    // Keep the in-memory answer even if persistent storage is temporarily unavailable.
+    // Keep in-memory copy
   }
 }
 
@@ -199,53 +197,43 @@ export const askGemini = createServerFn({ method: "POST" })
     let who = "";
     try {
       const { getRequestHeader } = await import("@tanstack/react-start/server");
-      // Prefer the platform-provided client IP. Forwarded headers can be spoofed
-      // when the app is not behind a trusted proxy.
       const edgeIp = getRequestHeader("cf-connecting-ip");
-      // Set TRUST_CLOUDFLARE_PROXY=true only when Cloudflare is the trusted,
-      // non-bypassable proxy in front of this app.
       who = getTrustedClientKey(edgeIp, process.env["TRUST_CLOUDFLARE_PROXY"] === "true") ?? "";
     } catch { /* no request context */ }
 
-// Apply content checks before serving any saved answer.
-if (who) {
-  const refused = guard(data.prompt, tracker, who);
-  if (refused) return { text: refused, error: null };
-} else if (isOffensive(data.prompt)) {
-  return { text: "Can't help you with that.", error: null };
-}
+    if (who) {
+      const refused = guard(data.prompt, tracker, who);
+      if (refused) return { text: refused, error: null };
+    } else if (isOffensive(data.prompt)) {
+      return { text: "Can't help you with that.", error: null };
+    }
 
-// Follow-up questions depend on conversation context. Never answer them from
-// a global Q&A alias or shared cache, which could mix different users' topics.
-const hasHistory = data.history.length > 0;
-const needsSearch = needsFreshInformation(data.prompt);
-if (canUseSharedAnswerStores(hasHistory, needsSearch)) {
-  const curatedAnswer = await getCuratedDatabaseAnswer(data.prompt);
-   if (curatedAnswer) return { text: formatAnswer(data.prompt, curatedAnswer), error: null };
+    const hasHistory = data.history.length > 0;
+    const needsSearch = needsFreshInformation(data.prompt);
+    if (canUseSharedAnswerStores(hasHistory, needsSearch)) {
+      const curatedAnswer = await getCuratedDatabaseAnswer(data.prompt);
+      if (curatedAnswer) return { text: formatAnswer(data.prompt, curatedAnswer), error: null };
 
-  // Prefer deterministic local game/personal data over generated AI or cached answers.
-  if (!shouldDelegateToAi(data.prompt)) {
-    const quick = quickAnswer(data.prompt);
-    if (quick) return { text: formatAnswer(data.prompt, quick), error: null };
-  }
+      if (!shouldDelegateToAi(data.prompt)) {
+        const quick = quickAnswer(data.prompt);
+        if (quick) return { text: formatAnswer(data.prompt, quick), error: null };
+      }
 
-  const cached = await getCachedAnswer(data.prompt);
-   if (cached) return { text: formatAnswer(data.prompt, cached), error: null };
-}
+      const cached = await getCachedAnswer(data.prompt);
+      if (cached) return { text: formatAnswer(data.prompt, cached), error: null };
+    }
+
     const key = process.env["LOVABLE_API_KEY"];
     if (!key) return { text: null, error: "AI is not set up for this app yet." };
 
-    // Search live sources for time-sensitive questions; never reuse a stale cache for these.
     const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       signal: AbortSignal.timeout(30_000),
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Lovable-AI-SDK": "fetch" },
       body: JSON.stringify({
-        model: "google/gemini-3.8-flash",
+        model: "google/gemini-2.5-flash",
         stream: false,
-        reasoning_effort: "low",
         ...(needsSearch ? { tools: [{ type: "google_search" }] } : {}),
-        
         messages: [
           {
             role: "system",
@@ -257,13 +245,18 @@ STRICT OUTPUT FORMAT:
 - Examples of valid responses: "celestialpegasus", "sammynovacarneasada", "strawberryelephant", "none".
 
 ANTI-HALLUCINATION & TRUTH RULES:
-- You may ONLY name brainrots that exist in the verified database below.
 - If a brainrot matching the requested trait/theme does not exist in the specified container, output "none".
 - NEVER invent, translate, or fabricate Brainrots (never make up names like "casitabicicletita").
 - If the user wrote a typo (e.g. "house" instead of "horse" for Pegasus in Secret Lucky Block), output the intended unit name: "celestialpegasus".
 
 CONTAINER DROPS (AUTHORITATIVE):
 - Secret Lucky Block: ${BRAINROT_DB.secretLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Skull Lucky Block: ${CONTAINER_DROPS.skullLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Summer Lucky Block: ${CONTAINER_DROPS.summerLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Heart Lucky Block: ${CONTAINER_DROPS.heartLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Festive Lucky Block: ${CONTAINER_DROPS.festiveLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Egg Lucky Block: ${CONTAINER_DROPS.eggLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
+- Los Lucky Blocks: ${CONTAINER_DROPS.losLuckyBlocks.map((d) => `${d.name} (${d.income})`).join(", ")}
 - Bros Machine: Bird Bros, Timmy Bros, Noobini Bros, Spinny Bros, Tang Bros, Nacho Bros, Tic Bros, Scorpi Bros, Machine Bros, Sammyni Bros, Cabin Bros, Scary Bros, Dragon Cannelloni, Strawberry Elephant
 - Top OGs: Spyder Elephant ($1B/s), Strawberry Elephant ($750M/s), Meowl ($600M/s), Headless Horseman ($550M/s), John Pork ($500M/s), Skibidi Toilet ($450M/s)
 
@@ -280,7 +273,6 @@ ${getQuestionDataContext(data.prompt)}`,
         ],
       }),
     }).catch(() => null);
-
 
     if (!r) return { text: null, error: "The AI service did not respond in time. Please try again." };
 
@@ -304,7 +296,6 @@ ${getQuestionDataContext(data.prompt)}`,
     if (!final || !isUsableAiAnswer(data.prompt, content)) {
       return { text: null, error: "Sammy couldn't form a clear answer. Please rephrase the question and try again." };
     }
-    // Contextual answers are user-specific and must never enter the shared cache.
     if (canUseSharedAnswerStores(hasHistory, needsSearch)) await saveCachedAnswer(data.prompt, final);
     return { text: final, error: null };
   });
