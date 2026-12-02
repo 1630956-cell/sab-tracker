@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { GAME } from "./game-data";
-import { BRAINROT_DB } from "./brainrot-db";
+import { DB as BRAINROT_DB } from "./brainrot-db";
 import { retrieveAiContext } from "./ai-retrieval";
 import { quickAnswer, shouldDelegateToAi, getQuestionDataContext } from "./quick-answers";
 import { guard, isOffensive, RepeatTracker } from "./abuse-guard";
