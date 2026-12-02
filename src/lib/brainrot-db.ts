@@ -2,6 +2,59 @@
 type Note = { name: string; note: string };
 type Status = "confirmed" | "expected" | "unconfirmed";
 
+export const CONTAINER_DROPS = {
+  secretLuckyBlock: [
+    { name: "Celestial Pegasus", income: "$175M/s", chance: "0.05%" },
+    { name: "La Secret Combinasion", income: "$95M/s", chance: "0.5%" },
+    { name: "Spaghetti Tualetti", income: "$60M/s", chance: "1%" },
+    { name: "Esok Sekolah", income: "$30M/s", chance: "3%" },
+    { name: "Pot Hotspot", income: "$2.5M/s", chance: "21%" },
+    { name: "Torrtuginni Dragonfrutini", income: "$350K/s", chance: "74.45%" },
+  ],
+  skullLuckyBlock: [
+    { name: "Dragon Skeletonini", income: "$325M/s" },
+    { name: "Bat-in-the-Box", income: "$22.5M/s" },
+    { name: "Bananito Skelito", income: "$8.5M/s" },
+    { name: "Skooter Skelly", income: "$2.6M/s" },
+  ],
+  summerLuckyBlock: [
+    { name: "La Summer Grande", income: "$150M/s" },
+    { name: "Bearito Cabinito", income: "$105M/s" },
+    { name: "Chicleteira Surfeiteira", income: "$80M/s" },
+    { name: "Kraken", income: "$45M/s" },
+    { name: "Aquarino", income: "$25M/s" },
+  ],
+  heartLuckyBlock: [
+    { name: "Love Love Bear", income: "$225M/s" },
+    { name: "Rosey and Teddy", income: "$165M/s" },
+    { name: "Rosetti Tualetti", income: "$50M/s" },
+    { name: "La Romantic Grande", income: "$40M/s" },
+    { name: "Cupid Hotspot", income: "$3.5M/s" },
+  ],
+  festiveLuckyBlock: [
+    { name: "Reinito Sleighito", income: "$140M/s" },
+    { name: "Festive 67", income: "$67M/s" },
+    { name: "La Jolly Grande", income: "$30M/s" },
+    { name: "Chimnino", income: "$14M/s" },
+    { name: "Los 25", income: "$10M/s" },
+    { name: "Santa Hotspot", income: "$2.6M/s" },
+  ],
+  eggLuckyBlock: [
+    { name: "Hydra Bunny", income: "$185M/s" },
+    { name: "Bunny and Eggy", income: "$170M/s" },
+    { name: "Churrito Bunnito", income: "$21M/s" },
+    { name: "Baskito", income: "$16M/s" },
+    { name: "Los Bunitos", income: "$4.2M/s" },
+  ],
+  losLuckyBlocks: [
+    { name: "Los 67", income: "$13.5M/s" },
+    { name: "Los Jobcitos", income: "$8M/s" },
+    { name: "Los Tortus", income: "$5M/s" },
+    { name: "Los Tacoritas", income: "$32M/s" },
+    { name: "Los Chicleteiras", income: "$7M/s" },
+  ],
+};
+
 export const DB = {
   asOf: "Dec 2, 2026",
 
@@ -37,7 +90,7 @@ export const DB = {
     { method: "RNG Machine", how: "Roll randomized offers and claim them (was replaced by OG Craft in Sept 2026)." },
     { method: "Lucky Blocks", how: "Open for random Brainrots — bought with cash, Robux, or dropped in events (Spooky, Festive, Taco, Skull, Heart blocks…)." },
     { method: "Admin Abuse", how: "Sammy spawns rare Brainrots, gifts and server lotteries live on Saturdays and Taco Tuesday." },
-    { method: "Rituals", how: "Place specific Brainrots together to summon a new one (e.g. 1x1x1x1, Ay Mi Gatito, Money Money Puggy → Los Puggies)." },
+    { method: "Rituals", how: "Place specific Brainrots together to summon a new one (e.g. 1x1x1x1, Ay Mi Gatito, Money Money Puggy → Los Puggies, Keyman Ritual)." },
     { method: "Eggs / incubator", how: "Hatch eggs from egg hunts, Jump for Eggs and Island Egg events." },
     { method: "Fishing", how: "Fish for Brainrots from rare pools during fishing events." },
     { method: "Digging / Grave Hunt", how: "Dig up Brainrots in grave and dig events (Halloween)." },
@@ -130,7 +183,6 @@ export const DB = {
     { month: "2026-11", event: "Bird Bros, Los Keymen, Keyman + Keyman Ritual", update: 77 },
   ] as { month: string; event: string; update?: number }[],
 
-  /** Brainrots added in the newest released update, verified against the SAB Wiki. */
   newest: [
     { name: "Bird Bros", note: "Secret · $77.5M/s · Bros Machine (Gobblino Uniciclino + Ventoliero Pavonero)" },
     { name: "Los Keymen", note: "Secret · $7.75M/s · Keyman Ritual" },
@@ -164,7 +216,6 @@ export const DB = {
     ["Cyber", "11×"], ["Phantom", "12×"], ["Crystal", "13×"], ["Eclipse", "14×"], ["Hacker", "15× (reported)"],
   ].map(([name, note]) => ({ name: name!, note: `${note} income · one mutation per Brainrot` })) as Note[],
 
-  /** Bros Machine recipes: 2 Brainrots + cash fee → one Secret Bros. */
   bros: [
     { name: "Bird Bros", recipe: "Gobblino Uniciclino + Ventoliero Pavonero", income: "New · update 77 · $77.5M/s" },
     { name: "Timmy Bros", recipe: "Grim Cheese + Tim Cheese", income: "New · update 76 · $7.25M/s" },
