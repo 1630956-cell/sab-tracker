@@ -120,7 +120,9 @@ export function getSammyPersonalFactsAnswer(
   const sentence =
     descriptions.length === 1
       ? descriptions[0]!
-      : `${descriptions.slice(0, -1).join(", ")}, and ${descriptions[descriptions.length - 1]!}`;
+      : descriptions.length === 2
+        ? `${descriptions[0]} and ${descriptions[1]}`
+        : `${descriptions.slice(0, -1).join(", ")}, and ${descriptions[descriptions.length - 1]!}`;
 
   return `${formatAnswer(sentence)}.`;
 }

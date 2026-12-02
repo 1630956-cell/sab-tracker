@@ -32,6 +32,21 @@ function normalize(value: string): string {
 }
 
 const NEEDS_WEB = /\b(leaks?|leaked|rumou?rs?|news|today|tonight|right now|currently|live|real name|player count|how many players)\b/;
+const SPECIFIC_SOURCE = /\b(lucky\s*blocks?|eggs?|craft(?:ing)?|machine|fuse|event|dig(?:ging)?|ritual|chest|drops?|crate)\b/;
+const RANKING_WORDS = /\b(best|highest|strongest|top)\b/;
+
+function hasSpecificSource(q: string): boolean {
+  return SPECIFIC_SOURCE.test(q);
+}
+
+function secretLuckyBlockAnswer(q: string): string | null {
+  if (!/\blucky\s*blocks?\b/.test(q) || !/\bsecret\b/.test(q) || !RANKING_WORDS.test(q)) return null;
+  const best = DB.secretLuckyBlock.find((drop) => drop.name === "Celestial Pegasus");
+  if (!best) return null;
+  const chance = Number.parseFloat(best.chance);
+  const oneIn = chance > 0 ? Math.round(100 / chance).toLocaleString("en-US") : "unknown";
+  return `${best.name} — Secret · ${best.income} · ${best.chance} drop chance (1 in ${oneIn}) from the Secret Lucky Block.`;
+}
 
 
 function requestedFields(q: string) {
@@ -248,8 +263,9 @@ function answerFromCatalog(question: string): string | null {
     const matches = UNITS.filter((unit) => lower ? unit[3] < threshold : unit[3] >= threshold).sort((a, b) => b[3] - a[3]).slice(0, 20);
     return matches.length ? matches.map((unit) => formatUnit(unit, fields, true)).join("\n") : "No Brainrots match that income range.";
   }
-  const asksBestOG = /\b(best|strongest|highest|top)\b/.test(q) && /\bog\b/.test(q) && /\b(obtainable|obtain|available)\b/.test(q);
-  const asksBestSecret = /\b(best|highest|strongest|top)\b/.test(q) && /\bsecret\b/.test(q);
+  const scopedSource = hasSpecificSource(q);
+  const asksBestOG = !scopedSource && RANKING_WORDS.test(q) && /\bog\b/.test(q) && /\b(obtainable|obtain|available)\b/.test(q);
+  const asksBestSecret = !scopedSource && RANKING_WORDS.test(q) && /\bsecret\b/.test(q);
   const asksUserName = /\bmy name\b|\bwho am i\b|\buser s name\b/.test(q);
   const mutation = fields.exists ? findRequestedMutation(q) : null;
   const mentionedUnits = findAllUnits(question, UNITS);
@@ -279,11 +295,11 @@ function answerFromCatalog(question: string): string | null {
         const count = existsForWithAdditional(unit[0], mutation);
         const otherDetails = formatUnit(unit, { ...fields, exists: false });
         const stats = [...(otherDetails ? [otherDetails] : []), `${mutation} existence: ${count === null ? "—" : String(count)}`];
-        return `${unit[0]} — ${stats.join(" · ")}`;
+        return `${unit[0]} ${mutation} existence: ${count === null ? "—" : String(count)}${otherDetails ? ` · ${otherDetails}` : ""}.`;
       }
       return formatUnit(unit, fields, units.length > 1);
     });
-    return units.length > 1 || (fields.exists && mutation) ? unitAnswers.join("; ") : unitAnswers[0]!;
+    return units.length > 1 || (fields.exists && mutation) ? unitAnswers.join("\n") : unitAnswers[0]!;
   }
   return null;
 }
@@ -350,17 +366,18 @@ const RULES: Rule[] = [
   { test: /\bcannelloni\b|hydra dragon/, answer: () => "Hydra Dragon Cannelloni — Secret — $300M/s" },
 { test: /\b(?:what is|what's|name|who is|which is)\b.*\b(?:my )?(?:cat|cats|pet)(?:'s)?\b|\b(?:my )?(?:cat|cats|pet)(?:'s)?\b.*\b(?:name|called|is it)\b/i, answer: () => "Nova" },
   { test: /\b(?:username|handle)\b|\bwho is sammy\b/i, answer: () => "Sammy" },
+  { test: /\bwho (?:made|created|developed)\b.*\bgame\b/, answer: () => "Sammy" },
   { test: /\bstudio\b|\bcompany\b/, answer: () => "Do Big Studios" },
   { test: /\bgroup\b/, answer: () => GAME.groupName },
   { test: /\b(?:who is|who's|name|who created|who owns)\b.*\b(?:owner|creator|founder|developer)\b|\b(?:owner|creator|founder|developer)\b.*\b(?:who|name)\b/i, answer: () => "Sammy" },
-  { test: /\brelease date\b|\bwhen was .* released\b|\bwhen did .* release\b/, answer: () => GAME.released },
+  { test: /\brelease date\b|\bwhen was .* released\b|\bwhen did .* release\b|\bwhen did .* come out\b/, answer: () => GAME.released },
   { test: /\btaco tuesday\b|\badmin abuse\b.*\b(schedule|time|when|day|start)\b|\b(schedule|time|when|day|start)\b.*\badmin abuse\b/i, answer: () => "Saturdays after the update, and Tuesdays at 6 PM ET (Taco Tuesday)" },
   { test: /\b(newest|latest|last|recent|current) update\b|\bupdate (is )?(out|now)\b/, answer: () => `Update ${latest.n}: ${latest.title} (${latest.date})` },
   { test: /\b(next|upcoming) update\b|\bwhen.*\bupdates?\b|\bupdate (time|day)\b/, answer: () => "Every Saturday at 3 PM ET" },
   { test: /\bactive codes?\b|\bany codes?\b|\bgame codes?\b/, answer: () => `Active codes:\n${codes || "None are confirmed active."}` },
   { test: /\b(player record|record for most players|most players ever|peak player count|concurrent players)\b/, answer: () => "25868678 players (Oct 11, 2025)" },
   { test: /\b(platforms?|console|xbox|playstation|ps5|mobile|phone)\b/, answer: () => "PC, Mac, mobile, PlayStation and Xbox" },
-  { test: /\bhacker elephant\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephant\b/, answer: () => "1" },
+  { test: /\bhacker elephants?\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephants?\b/, answer: () => "1" },
   { test: /\bhacker\b.*\bmutation\b|\bmutation\b.*\bhacker\b/, answer: () => "15x" },
   { test: /\b(best|highest|strongest|top) mutation\b/, answer: () => "Hacker (15×, reported)" },
   { test: /\b(best|highest|rarest|top) rarity\b/, answer: () => "OG" },
@@ -371,6 +388,7 @@ export function shouldDelegateToAi(question: string): boolean {
   const q = normalize(question);
   if (!q || NEEDS_WEB.test(q)) return false;
   if (/\b(riddle|riddles|puzzle|puzzles|decode|decipher|brain teaser)\b/i.test(q)) return true;
+  if (hasSpecificSource(q) && RANKING_WORDS.test(q) && !secretLuckyBlockAnswer(q)) return true;
   const intentPatterns = [
     /\bmy name\b|\bwho am i\b|\busername\b|\bhandle\b/,
     /\bactive codes?\b|\bany codes?\b|\bgame codes?\b/,
@@ -401,23 +419,26 @@ export function quickAnswer(question: string): string | null {
   const personalAnswer = getSammyPersonalFactsAnswer(question);
   const q = normalize(question);
   if (!q || NEEDS_WEB.test(q)) return null;
-  if (/\bhacker elephant\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephant\b/.test(q)) return "1";
+  if (/\bhacker elephants?\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephants?\b/.test(q)) return "1";
   const answers: string[] = [];
   if (personalAnswer) answers.push(personalAnswer);
- const catalogAnswer = answerFromCatalog(question);
-if (catalogAnswer) answers.push(catalogAnswer);
+  const luckyBlockAnswer = secretLuckyBlockAnswer(q);
+  if (luckyBlockAnswer) answers.push(luckyBlockAnswer);
+  const bro = DB.bros.find((b) => q.includes(normalize(b.name)));
+  const asksRecipe = /\b(recipe|ingredients?|how (?:do|to) (?:i )?(?:make|craft)|what.*(?:make|craft|combine))\b/.test(q);
+  if (bro && asksRecipe) answers.push(bro.recipe);
+  const catalogAnswer = bro && asksRecipe ? null : answerFromCatalog(question);
+  if (catalogAnswer) answers.push(catalogAnswer);
 
 const updatesAnswer = answerFromUpdates(question);
 if (updatesAnswer) answers.push(updatesAnswer);
-  const asksBestOG = /\b(best|strongest|highest|top)\b/.test(q) && /\bog\b/.test(q) && /\b(obtainable|obtain|available)\b/.test(q);
+  const asksBestOG = RANKING_WORDS.test(q) && /\bog\b/.test(q) && /\b(obtainable|obtain|available)\b/.test(q);
   for (const rule of RULES) {
     if (!rule.test.test(q)) continue;
-    if (asksBestOG && rule.answer === bestObtainableOGAnswer) continue;
+    if ((asksBestOG || hasSpecificSource(q)) && rule.answer === bestObtainableOGAnswer) continue;
     const answer = rule.answer();
 if (personalAnswer && personalAnswer.toLowerCase().includes(answer.toLowerCase())) continue;
 if (!answers.includes(answer)) answers.push(answer);
   }
-  const bro = DB.bros.find((b) => q.includes(normalize(b.name)));
-  if (bro && !answers.includes(bro.recipe)) answers.push(bro.recipe);
-  return answers.length ? answers.join("; ") : null;
+  return answers.length ? [...new Set(answers)].join("\n") : null;
 }

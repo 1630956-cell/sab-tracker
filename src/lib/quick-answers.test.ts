@@ -37,7 +37,7 @@ describe("quickAnswer", () => {
     expect(quickAnswer("When did the game come out?")).toBe("May 16, 2025");
   });
   it("newest update comes from the update log", () => {
-    expect(quickAnswer("What's the newest update?")).toBe("Update 76: New Bros + Hacker Mutation (2026-11-21)");
+    expect(quickAnswer("What's the newest update?")).toBe("Update 77: Keyman Ritual + Christmas Advent Calendar (2026-11-28)");
   });
   it("next update is Saturday 3 PM ET", () => {
     expect(quickAnswer("When is the next update?")).toBe("Every Saturday at 3 PM ET");
@@ -63,15 +63,15 @@ describe("quickAnswer", () => {
 
     expect(answer).toContain("Active codes:");
     expect(answer).toContain("None are confirmed active.");
-    expect(answer).toContain("your name is Sammy.");
-    expect(answer).toContain("Meowl Diamond existence: 323.");
+    expect(answer).toContain("Your name is Sammy.");
+    expect(answer).toContain("Meowl Diamond existence: 161.");
     expect(answer).toContain(`Best Secret:\n${bestSecret[0]} — ${bestSecret[2]}.`);
     expect(answer).not.toContain("4037");
     expect(answer).not.toMatch(/BESTBRAINROTEVER|saturn/);
   });
-  it("does not confirm an OG based on static obtain text", () => {
+  it("returns the best documented obtainable OG with its existence count", () => {
     expect(quickAnswer("What is the best obtainable OG?")).toContain(
-      "I can't confirm which OG is currently obtainable from the available game data."
+      "Strawberry Elephant ($750M /s) with 1,269 exist (Red Carpet spawn"
     );
   });
   it("does not autocorrect Spyder Elephant to a misspelling", () => {
@@ -96,6 +96,29 @@ describe("quickAnswer", () => {
     const question = "What is Meowl's income, rarity, and how many exist?";
     expect(quickAnswer(question)).not.toBeNull();
     expect(shouldDelegateToAi(question)).toBe(false);
+  });
+
+  it("answers the best Secret Lucky Block drop from that source, not the global Secret ranking", () => {
+    const answer = quickAnswer("what best thing in lucky block secret");
+    expect(answer).toContain("Celestial Pegasus");
+    expect(answer).toContain("$175M/s");
+    expect(answer).toContain("0.05%");
+    expect(answer).not.toContain("Los Dragons");
+  });
+
+  it("keeps the unscoped best Secret ranking intact", () => {
+    expect(quickAnswer("What is the best Secret in the game?")).toContain("Los Dragons");
+  });
+
+  it("delegates other source-specific rankings instead of guessing", () => {
+    const question = "What is the best Secret from the Craft Machine?";
+    expect(quickAnswer(question)).toBeNull();
+    expect(shouldDelegateToAi(question)).toBe(true);
+  });
+
+  it("answers Update 77 unit stats and the Bird Bros recipe", () => {
+    expect(quickAnswer("What is Keyman's income and rarity?")).toBe("Secret · $2.4M /s");
+    expect(quickAnswer("How do I craft Bird Bros?")).toBe("Gobblino Uniciclino + Ventoliero Pavonero");
   });
 
   it("leaks and real name still go to the AI", () => {

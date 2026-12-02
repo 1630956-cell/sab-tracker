@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactAnswer } from "./answer-format";
+import { compactAnswer, formatAnswer } from "./answer-format";
 import { quickAnswer } from "./quick-answers";
 
 describe("compact answers", () => {
@@ -12,9 +12,18 @@ describe("compact answers", () => {
     expect(compactAnswer(quickAnswer("favorite mutation and my name") ?? ""))
       .toBe("yingyangsammy");
   });
-  it("formats general answers, not just personal facts", () => {
-    expect(compactAnswer("**Strawberry Elephant**\nOG\n$750M/s"))
-      .toBe("strawberryelephantog$750m/s");
+  it("keeps normal game answers readable", () => {
+    expect(formatAnswer("What is the best Secret?", "Los Dragons — Secret · $425M/s"))
+      .toBe("Los Dragons — Secret · $425M/s");
+  });
+
+  it("preserves readable multi-line answers", () => {
+    expect(formatAnswer("Compare two Brainrots", "Meowl — $600M/s\nStrawberry Elephant — $750M/s"))
+      .toBe("Meowl — $600M/s\nStrawberry Elephant — $750M/s");
+  });
+  it("uses the shared formatter for composite personal facts", () => {
+    expect(formatAnswer("my name cat name and favorite tacos", quickAnswer("my name cat name and favorite tacos") ?? ""))
+      .toBe("sammynovacarneasada");
   });
   it("preserves numeric decimal values", () => {
     expect(compactAnswer("1.25×")).toBe("1.25×");

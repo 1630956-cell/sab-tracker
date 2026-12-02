@@ -12,7 +12,8 @@ function monthLabel(ym: string) {
 }
 
 const SECTIONS: Section[] = [
-  { id: "newest", title: "New Brainrots — update 76", rows: DB.newest.map((n) => ({ a: n.name, b: n.note, tag: "new" })) },
+  { id: "newest", title: "New Brainrots — update 77", rows: DB.newest.map((n) => ({ a: n.name, b: n.note, tag: "new" })) },
+  { id: "secret-lucky-block", title: "Secret Lucky Block drops", rows: DB.secretLuckyBlock.map((drop) => ({ a: drop.name, b: `${drop.income} · ${drop.chance} chance`, ...(drop.name === "Celestial Pegasus" ? { tag: "Best" } : {}) })) },
   {
     id: "exists",
     title: "Leaked Exist Counts (Rarest Brainrots)",

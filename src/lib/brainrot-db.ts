@@ -1,22 +1,21 @@
-/** Preset Steal a Brainrot knowledge base (fan wikis + news, Nov 2026). Newer info comes from "Ask AI". */
+/** Preset Steal a Brainrot knowledge base (SAB Wiki + community guides, Dec 2026). Newer info comes from "Ask AI". */
 type Note = { name: string; note: string };
 type Status = "confirmed" | "expected" | "unconfirmed";
 
 export const DB = {
-  asOf: "Nov 21, 2026",
+  asOf: "Dec 2, 2026",
 
   upcoming: [
-    { when: "Tue Nov 24, 2026 · 6 PM ET", event: "Taco Tuesday Admin Abuse", status: "expected" },
-    { when: "Sat Nov 28, 2026 · 3 PM ET", event: "Weekly Saturday update + Admin Abuse (contents not announced)", status: "expected" },
-    { when: "Late Nov 2026", event: "Thanksgiving-themed update — no official announcement", status: "unconfirmed" },
-    { when: "Dec 2026", event: "Christmas / winter event (Ice Dragon reportedly planned for the 2026 Christmas event; event details not announced yet)", status: "unconfirmed" },
+    { when: "Started Tue Dec 1, 2026", event: "Christmas Advent Calendar tree", status: "confirmed" },
+    { when: "Sat Dec 5, 2026 · 3 PM ET", event: "Update 78 — Christmas RNG, Christmas Fuse Machine, possible Star Lucky Block and Bros Machine removal are unconfirmed", status: "unconfirmed" },
+    { when: "Tue Dec 8, 2026 · 6 PM ET", event: "Taco Tuesday Admin Abuse", status: "expected" },
   ] as { when: string; event: string; status: Status }[],
 
   sammy: [
     { label: "Handle", value: "@SpyderSammy — display name “Sammy”, Roblox user ID 2678001507" },
     { label: "Real name", value: "Reported as Sam Brakta (unconfirmed by Sammy himself)" },
     { label: "Age / country", value: "Reported as 24, United States (unconfirmed)" },
-    { label: "Cat", value: "Nova (some players also report a second cat, Mangus — community-reported, not confirmed)" },
+    { label: "Cat", value: "Nova" },
     { label: "Role", value: "Owner of the BRAZILIAN SPYDER group; Chief Production/Product Officer at Do Big Studios" },
     { label: "On Roblox since", value: "2013" },
     { label: "Games", value: "Crab Game (2022), Mining Clicker Simulator, Pixel Tower Defense (2024); worked on Blade Ball, Race Clicker, Schedule, Fisch" },
@@ -34,7 +33,7 @@ export const DB = {
     { method: "Stealing", how: "Walk into an unlocked base, grab a Brainrot and carry it home before getting hit." },
     { method: "Fuse Machine", how: "Put in 4 Brainrots for a random result. Seasonal versions: Witch, Santa, Divine, Summer, Haunted Fuse." },
     { method: "Craft / OG Craft / Cyber Craft", how: "Feed a set recipe of Brainrots to get a specific one (e.g. Los Dragons from OG Craft)." },
-    { method: "Bros Machine", how: "Added in update 75 (Nov 14, 2026) — pair 2 specific Brainrots + a cash fee to craft a Secret “Bros”. New Bros added in update 76 (Timmy Bros, Ball Bros); their ingredient pairs are not documented by any source yet." },
+    { method: "Bros Machine", how: "Added in update 75 (Nov 14, 2026) — pair 2 specific Brainrots + a cash fee to craft a Secret “Bros”. Update 77 added Bird Bros from Gobblino Uniciclino + Ventoliero Pavonero." },
     { method: "RNG Machine", how: "Roll randomized offers and claim them (was replaced by OG Craft in Sept 2026)." },
     { method: "Lucky Blocks", how: "Open for random Brainrots — bought with cash, Robux, or dropped in events (Spooky, Festive, Taco, Skull, Heart blocks…)." },
     { method: "Admin Abuse", how: "Sammy spawns rare Brainrots, gifts and server lotteries live on Saturdays and Taco Tuesday." },
@@ -128,16 +127,24 @@ export const DB = {
     { month: "2026-11", event: "Red Carpet: Balloon Baboon, Bling Luming", update: 74 },
     { month: "2026-11", event: "Bros Machine + buffs", update: 75 },
     { month: "2026-11", event: "Kitsune, Papafrito, Puffin Muffin, Timmy Bros, Ball Bros + Hacker mutation", update: 76 },
+    { month: "2026-11", event: "Bird Bros, Los Keymen, Keyman + Keyman Ritual", update: 77 },
   ] as { month: string; event: string; update?: number }[],
 
-  /** Brainrots added in the newest update (from the user's database). */
+  /** Brainrots added in the newest released update, verified against the SAB Wiki. */
   newest: [
-    { name: "Kitsune", note: "Secret · $240M/s · DLC" },
-    { name: "Papafrito", note: "Secret · $105M/s · DLC (bear in french fries)" },
-    { name: "Puffin Muffin", note: "Brainrot God · $324.5K/s · DLC" },
-    { name: "Ball Bros", note: "Secret · $125M/s · Bros Machine (Tenini Ballini + Allesio)" },
-    { name: "Timmy Bros", note: "Secret · $7.25M/s · Bros Machine (ingredients undocumented)" },
+    { name: "Bird Bros", note: "Secret · $77.5M/s · Bros Machine (Gobblino Uniciclino + Ventoliero Pavonero)" },
+    { name: "Los Keymen", note: "Secret · $7.75M/s · Keyman Ritual" },
+    { name: "Keyman", note: "Secret · $2.4M/s · Admin Abuse" },
   ] as Note[],
+
+  secretLuckyBlock: [
+    { name: "Torrtuginni Dragonfrutini", chance: "74.45%", income: "$350K/s" },
+    { name: "Pot Hotspot", chance: "21%", income: "$2.5M/s" },
+    { name: "Esok Sekolah", chance: "3%", income: "$30M/s" },
+    { name: "Spaghetti Tualetti", chance: "1%", income: "$60M/s" },
+    { name: "La Secret Combinasion", chance: "0.5%", income: "$95M/s" },
+    { name: "Celestial Pegasus", chance: "0.05%", income: "$175M/s" },
+  ] as { name: string; chance: string; income: string }[],
 
   rarities: [
     { name: "Common", note: "Cheapest, lowest income" },
@@ -159,7 +166,8 @@ export const DB = {
 
   /** Bros Machine recipes: 2 Brainrots + cash fee → one Secret Bros. */
   bros: [
-    { name: "Timmy Bros", recipe: "not documented by any source", income: "New · update 76 · $7.25M/s" },
+    { name: "Bird Bros", recipe: "Gobblino Uniciclino + Ventoliero Pavonero", income: "New · update 77 · $77.5M/s" },
+    { name: "Timmy Bros", recipe: "Grim Cheese + Tim Cheese", income: "New · update 76 · $7.25M/s" },
     { name: "Ball Bros", recipe: "Tenini Ballini + Allesio", income: "New · update 76 · $125M/s" },
     { name: "Scary Bros", recipe: "Fishino Clownino + Scarino Crowino", income: "$230M/s · 1 h" },
     { name: "Cabin Bros", recipe: "Lionello Casarello + Bearito Cabinito", income: "$205M/s · 1 h" },
