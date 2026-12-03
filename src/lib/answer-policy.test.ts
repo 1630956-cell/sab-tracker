@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { canUseSharedAnswerStores, isUsableAiAnswer, needsFreshInformation } from "./answer-policy";
+import { answerRetentionMs, canUseSharedAnswerStores, isUsableAiAnswer, needsFreshInformation } from "./answer-policy";
 
 describe("answer storage policy", () => {
+  it("keeps stable answers reusable beyond 24 hours", () => {
+    expect(answerRetentionMs("What is Meowl's income?")).toBe(30 * 24 * 60 * 60 * 1000);
+  });
+  it("refreshes live information after 15 minutes", () => {
+    expect(answerRetentionMs("What are the latest leaks?")).toBe(15 * 60 * 1000);
+  });
+  it("does not let personal words disable fresh news lookup", () => {
+    expect(needsFreshInformation("latest news about the creator today")).toBe(true);
+  });
   it("does not share answers for contextual follow-ups", () => {
     expect(canUseSharedAnswerStores(true, false)).toBe(false);
   });

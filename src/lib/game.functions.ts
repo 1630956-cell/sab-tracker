@@ -1,44 +1,29 @@
 import { createServerFn } from "@tanstack/react-start";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { GAME } from "./game-data";
-import { DB as BRAINROT_DB, CONTAINER_DROPS } from "./brainrot-db";
+import { CONTAINER_DROPS } from "./brainrot-db";
+import { CONFIRMED_BRAINROT_CONTEXT } from "./confirmed-brainrots";
 import { retrieveAiContext } from "./ai-retrieval";
 import { quickAnswer, shouldDelegateToAi, getQuestionDataContext } from "./quick-answers";
 import { guard, isOffensive, RepeatTracker } from "./abuse-guard";
 import { getSammyPersonalFactsContext } from "./sammy-personal-facts";
 import { chooseKnowledgeMatch, normalizeKnowledgeText } from "./knowledge-matching";
 import { getTrustedClientKey } from "./trusted-client";
-import { canUseSharedAnswerStores, isUsableAiAnswer, needsFreshInformation } from "./answer-policy";
+import { answerRetentionMs, isTimeSensitiveQuestion, isUsableAiAnswer, needsFreshInformation } from "./answer-policy";
 import { formatAnswer } from "./answer-format";
 
 const tracker = new RepeatTracker();
 const answerCache = new Map<string, { text: string; expiresAt: number }>();
-let supabaseCacheClient: SupabaseClient | null | undefined;
 let curatedKnowledgeCache: { rows: { question_key: string; answer: string; expires_at: string | null }[]; expiresAt: number } | null = null;
 const correctionSubmissions = new Map<string, number>();
 
-function getSupabaseCacheClient(): SupabaseClient | null {
-  if (supabaseCacheClient !== undefined) return supabaseCacheClient;
-
-  const url = process.env["SUPABASE_URL"] ?? process.env["NEXT_PUBLIC_SUPABASE_URL"];
-  const key = process.env["SUPABASE_SECRET_KEY"] ?? process.env["SUPABASE_SERVICE_ROLE_KEY"];
-  if (!url || !key) {
-    supabaseCacheClient = null;
-    return null;
-  }
-
-  try {
-    supabaseCacheClient = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    });
-  } catch {
-    supabaseCacheClient = null;
-  }
-  return supabaseCacheClient;
+async function getSupabaseCacheClient() {
+  // Private answer memory is a server-owned store, never browser-writable.
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  return supabaseAdmin;
 }
 
 function normalizeCacheKey(prompt: string): string {
-  return `readable-v2:${normalizeKnowledgeText(prompt).slice(0, 2000)}`;
+  return `word-v3:${normalizeKnowledgeText(prompt).slice(0, 2000)}`;
 }
 
 function getMemoryCachedAnswer(prompt: string): string | null {
@@ -52,17 +37,17 @@ function getMemoryCachedAnswer(prompt: string): string | null {
   return entry.text;
 }
 
-function saveMemoryCachedAnswer(prompt: string, text: string): void {
+function saveMemoryCachedAnswer(prompt: string, text: string, expiresAt = Date.now() + answerRetentionMs(prompt)): void {
   const key = normalizeCacheKey(prompt);
   if (answerCache.size >= 500) {
     const oldest = answerCache.keys().next().value;
     if (oldest) answerCache.delete(oldest);
   }
-  answerCache.set(key, { text, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+  answerCache.set(key, { text, expiresAt });
 }
 
 async function getCuratedDatabaseAnswer(prompt: string): Promise<string | null> {
-  const client = getSupabaseCacheClient();
+  const client = await getSupabaseCacheClient();
   if (!client) return null;
   try {
     const now = Date.now();
@@ -92,7 +77,7 @@ async function getCachedAnswer(prompt: string): Promise<string | null> {
   const memoryAnswer = getMemoryCachedAnswer(prompt);
   if (memoryAnswer) return memoryAnswer;
 
-  const client = getSupabaseCacheClient();
+  const client = await getSupabaseCacheClient();
   if (!client) return null;
 
   try {
@@ -103,7 +88,7 @@ async function getCachedAnswer(prompt: string): Promise<string | null> {
       .gt("expires_at", new Date().toISOString())
       .maybeSingle();
     if (error || typeof data?.answer !== "string" || !data.answer.trim()) return null;
-    saveMemoryCachedAnswer(prompt, data.answer);
+    saveMemoryCachedAnswer(prompt, data.answer, Date.parse(data.expires_at));
     return data.answer;
   } catch {
     return null;
@@ -112,17 +97,18 @@ async function getCachedAnswer(prompt: string): Promise<string | null> {
 
 async function saveCachedAnswer(prompt: string, text: string): Promise<void> {
   const key = normalizeCacheKey(prompt);
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + answerRetentionMs(prompt)).toISOString();
   saveMemoryCachedAnswer(prompt, text);
 
-  const client = getSupabaseCacheClient();
+  const client = await getSupabaseCacheClient();
   if (!client) return;
 
   try {
-    await client.from("answer_cache").upsert(
+    const { error } = await client.from("answer_cache").upsert(
       { prompt: key, answer: text, expires_at: expiresAt },
       { onConflict: "prompt" },
     );
+    if (error) console.warn("Sammy answer memory write failed", error.code);
   } catch {
     // Keep in-memory copy
   }
@@ -152,7 +138,7 @@ export const submitAnswerCorrection = createServerFn({ method: "POST" })
       return { ok: false, error: "That correction was already submitted recently." };
     }
     if (correctionSubmissions.size >= 500) correctionSubmissions.clear();
-    const client = getSupabaseCacheClient();
+    const client = await getSupabaseCacheClient();
     if (!client) return { ok: false, error: "Correction storage is not configured yet." };
     try {
       const { error } = await client.from("sammy_knowledge_suggestions").insert({
@@ -209,30 +195,25 @@ export const askGemini = createServerFn({ method: "POST" })
     }
 
     const hasHistory = data.history.length > 0;
-    const needsSearch = needsFreshInformation(data.prompt);
-    if (canUseSharedAnswerStores(hasHistory, needsSearch)) {
-      const curatedAnswer = await getCuratedDatabaseAnswer(data.prompt);
-      if (curatedAnswer) return { text: formatAnswer(data.prompt, curatedAnswer), error: null };
-
-      if (!shouldDelegateToAi(data.prompt)) {
-        const quick = quickAnswer(data.prompt);
-        if (quick) return { text: formatAnswer(data.prompt, quick), error: null };
-      }
-
-      const cached = await getCachedAnswer(data.prompt);
-      if (cached) return { text: formatAnswer(data.prompt, cached), error: null };
+    const contextual = hasHistory && /\b(it|its|they|their|those|that|them|instead|same|previous|again|more)\b|^(?:and|but|also)\b/i.test(data.prompt);
+    // Complete, stable questions are instant, even later in a conversation.
+    if (!contextual && !isTimeSensitiveQuestion(data.prompt) && !shouldDelegateToAi(data.prompt)) {
+      const quick = quickAnswer(data.prompt);
+      if (quick) return { text: formatAnswer(data.prompt, quick), error: null };
     }
-
-    const key = process.env["LOVABLE_API_KEY"];
-    if (!key) return { text: null, error: "AI is not set up for this app yet." };
-
-    const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      signal: AbortSignal.timeout(30_000),
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Lovable-AI-SDK": "fetch" },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        stream: false,
+    const needsSearch = needsFreshInformation(data.prompt) || !getQuestionDataContext(data.prompt);
+    if (!hasHistory) {
+      const [curated, cached] = await Promise.all([
+        isTimeSensitiveQuestion(data.prompt) ? Promise.resolve(null) : getCuratedDatabaseAnswer(data.prompt),
+        getCachedAnswer(data.prompt),
+      ]);
+      if (curated || cached) return { text: formatAnswer(data.prompt, curated ?? cached ?? ""), error: null };
+    }
+    let content = "";
+    try {
+      const { streamChatCompletion } = await import("@lovable.dev/ai-gateway");
+      const stream = await streamChatCompletion({
+        model: "google/gemini-3.8-flash",
         ...(needsSearch ? { tools: [{ type: "google_search" }] } : {}),
         messages: [
           {
@@ -245,11 +226,15 @@ STRICT OUTPUT FORMAT:
 - Examples of valid responses: "celestialpegasus", "sammynovacarneasada", "strawberryelephant", "none".
 
 ANTI-HALLUCINATION & TRUTH RULES:
-- If a brainrot matching the requested trait/theme does not exist in the specified container, output "none".
+- Use verified reference data first; search missing facts instead of guessing.
+- Unknown or incomplete data means "unknown", not proof a Brainrot does not exist.
+- Output "none" only when a complete verified roster excludes the requested match.
+- House/building and horse are different traits; never silently substitute one for the other.
 - NEVER invent, translate, or fabricate Brainrots (never make up names like "casitabicicletita").
+CONFIRMED CHRISTMAS ANNOUNCEMENTS:
+${CONFIRMED_BRAINROT_CONTEXT}
 CONTAINER DROPS (AUTHORITATIVE):
-// ✅ Complete line:
-- Secret Lucky Block: ${CONTAINER_DROPS.secretLuckyBlock.map((d: any) => `${d.name} (${d.visual ? `${d.visual}, ` : ""}${d.income})`).join(", ")}
+- Secret Lucky Block: ${CONTAINER_DROPS.secretLuckyBlock.map((d) => `${d.name} (${"visual" in d ? `${d.visual}, ` : ""}${d.income})`).join(", ")}
 - Skull Lucky Block: ${CONTAINER_DROPS.skullLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
 - Summer Lucky Block: ${CONTAINER_DROPS.summerLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
 - Heart Lucky Block: ${CONTAINER_DROPS.heartLuckyBlock.map((d) => `${d.name} (${d.income})`).join(", ")}
@@ -270,24 +255,21 @@ ${getQuestionDataContext(data.prompt)}`,
             ? [{ role: "user" as const, content: `Prior conversation:\n${data.history.map((item) => `${item.role === "assistant" ? "Sammy" : "User"}: ${item.content}`).join("\n")}\nCurrent question: ${data.prompt}` }]
             : [{ role: "user" as const, content: data.prompt }]),
         ],
-      }),
-    }).catch(() => null);
-
-    if (!r) return { text: null, error: "The AI service did not respond in time. Please try again." };
-
-    if (!r.ok) {
-      if (r.status === 402) return { text: null, error: "Out of AI credits for now — try again after credits reset." };
-      if (r.status === 429) return { text: null, error: "Too many questions right now — wait a moment and try again." };
-      return { text: null, error: `The AI service had a problem (${r.status}). Please try again later.` };
+      });
+      for await (const event of stream) {
+        if ("choices" in event) {
+          for (const choice of event.choices) content += choice.delta.content ?? "";
+        }
+      }
+    } catch (error) {
+      const { GatewayError } = await import("@lovable.dev/ai-gateway");
+      if (error instanceof GatewayError) {
+        console.warn("Sammy AI request failed", error.code, error.ids);
+        if (error.httpStatus === 402) return { text: null, error: "Out of AI credits for now — try again after credits reset." };
+        if (error.httpStatus === 429) return { text: null, error: "Too many questions right now — wait a moment and try again." };
+      }
+      return { text: null, error: "Couldn't reach Sammy right now. Please try again." };
     }
-
-    let json: { choices?: { message?: { content?: unknown } }[] };
-    try {
-      json = (await r.json()) as typeof json;
-    } catch {
-      return { text: null, error: "The AI service returned an unreadable response. Please try again." };
-    }
-    const content = json.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
       return { text: null, error: "The AI service returned an empty answer. Please try again." };
     }
@@ -295,6 +277,7 @@ ${getQuestionDataContext(data.prompt)}`,
     if (!final || !isUsableAiAnswer(data.prompt, content)) {
       return { text: null, error: "Sammy couldn't form a clear answer. Please rephrase the question and try again." };
     }
-    if (canUseSharedAnswerStores(hasHistory, needsSearch)) await saveCachedAnswer(data.prompt, final);
+    // Never turn uncertain model guesses or a user's conversation into shared facts.
+    if (!hasHistory && !/^(unknown|none)$/i.test(final)) await saveCachedAnswer(data.prompt, final);
     return { text: final, error: null };
   });

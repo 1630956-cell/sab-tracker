@@ -30,6 +30,9 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
+- Gateway text calls use the server-loaded SDK stream with the current replacement for retired Gemini Flash; avoids obsolete model aliases, manual credential transport, and timer-cancelled generations.
+- Announced units with unknown stats live in `confirmed-brainrots.ts`, not numeric Codex rows; avoids fabricated rarity, income, and existence values.
+- AI memory uses private Cloud tables: approved knowledge has no expiry, stable generated answers refresh after 30 days, and live answers after 15 minutes; generated answers and submitted corrections never automatically become verified facts.
 - Successful AI replies pass through the shared answer formatter on local, curated, cached, and generated paths; keeps output consistent without changing verified source data or safety refusals.
 - Tracker header, navigation, and AI actions use the shared Button component; keeps focus, disabled, and theme states consistent.
 - Brand strings (name, titles) come only from `src/lib/brand.ts`; pages import `BRAND` instead of hardcoding — keeps renames to one file.

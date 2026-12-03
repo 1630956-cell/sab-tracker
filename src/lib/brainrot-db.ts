@@ -56,9 +56,10 @@ export const CONTAINER_DROPS = {
 };
 
 export const DB = {
-  asOf: "Dec 2, 2026",
+  asOf: "Dec 3, 2026",
 
   upcoming: [
+    { when: "Christmas · release date unverified", event: "X Mas Moby and Santa Santa Santa confirmed by the tracker owner; Santa Santa Santa is a Dug dug dug reskin. Stats and obtain sources are unverified.", status: "confirmed" },
     { when: "Started Tue Dec 1, 2026", event: "Christmas Advent Calendar tree", status: "confirmed" },
     { when: "Sat Dec 5, 2026 · 3 PM ET", event: "Update 78 — Christmas RNG, Christmas Fuse Machine, possible Star Lucky Block and Bros Machine removal are unconfirmed", status: "unconfirmed" },
     { when: "Tue Dec 8, 2026 · 6 PM ET", event: "Taco Tuesday Admin Abuse", status: "expected" },
@@ -184,6 +185,8 @@ export const DB = {
   ] as { month: string; event: string; update?: number }[],
 
   newest: [
+    { name: "X Mas Moby", note: "Christmas announcement · user-confirmed · stats and obtain source unverified" },
+    { name: "Santa Santa Santa", note: "Christmas announcement · user-confirmed · Dug dug dug reskin · stats and obtain source unverified" },
     { name: "Bird Bros", note: "Secret · $77.5M/s · Bros Machine (Gobblino Uniciclino + Ventoliero Pavonero)" },
     { name: "Los Keymen", note: "Secret · $7.75M/s · Keyman Ritual" },
     { name: "Keyman", note: "Secret · $2.4M/s · Admin Abuse" },

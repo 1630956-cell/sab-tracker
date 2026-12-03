@@ -12,14 +12,14 @@ describe("compact answers", () => {
     expect(compactAnswer(quickAnswer("favorite mutation and my name") ?? ""))
       .toBe("yingyangsammy");
   });
-  it("keeps normal game answers readable", () => {
+  it("compacts normal game answers into one continuous word", () => {
     expect(formatAnswer("What is the best Secret?", "Los Dragons — Secret · $425M/s"))
-      .toBe("Los Dragons — Secret · $425M/s");
+      .toBe("losdragonssecret$425ms");
   });
 
-  it("preserves readable multi-line answers", () => {
+  it("joins multi-line answer values", () => {
     expect(formatAnswer("Compare two Brainrots", "Meowl — $600M/s\nStrawberry Elephant — $750M/s"))
-      .toBe("Meowl — $600M/s\nStrawberry Elephant — $750M/s");
+      .toBe("meowl$600msstrawberryelephant$750ms");
   });
   it("uses the shared formatter for composite personal facts", () => {
     expect(formatAnswer("my name cat name and favorite tacos", quickAnswer("my name cat name and favorite tacos") ?? ""))

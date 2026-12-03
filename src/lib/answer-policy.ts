@@ -1,14 +1,17 @@
+/** Time-sensitive facts must refresh even when a query also mentions a personal fact. */
+export function isTimeSensitiveQuestion(prompt: string): boolean {
+  return /\b(active|working|current|currently|latest|newest|upcoming|next|today|tonight|right now|live|leaks?|leaked|rumou?rs?|news|player count|latest tweet|announcements?)\b/i.test(prompt);
+}
+
+/** Stable answers refresh after 30 days; live answers after 15 minutes. */
+export function answerRetentionMs(prompt: string): number {
+  return isTimeSensitiveQuestion(prompt) ? 15 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
+}
+
 /** Policies for shared answer storage and time-sensitive or deep-lookup questions. */
 export function needsFreshInformation(prompt: string): boolean {
   const p = prompt.toLowerCase();
-
-  // Instant local overrides: Sammy personal facts & riddles never need web search
-  if (/\b(cat|taco|creator|owner|birthday|do big studios|nova|carne asada)\b/i.test(p)) {
-    return false;
-  }
-
-  // Trigger web search for leaks, live stats, codes, or container drops/obtains
-  return /\b(active|working|current|currently|latest|newest|upcoming|next|today|tonight|right now|live|leaks?|leaked|rumou?rs?|player count|latest tweet|announcement|lucky\s*block|pot|fuse|machine|ritual|drop|obtain|how\s+to\s+get|where\s+to\s+find|chest|crate|spin)\b/i.test(p);
+  return isTimeSensitiveQuestion(p) || /\b(lucky\s*blocks?|pot|fuse|machine|ritual|drops?|obtain|how\s+to\s+get|where\s+to\s+find|chest|crate|spin)\b/i.test(p);
 }
 
 /** Shared answers are safe only for standalone, non-live questions. */

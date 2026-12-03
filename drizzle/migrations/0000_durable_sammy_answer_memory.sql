@@ -1,0 +1,12 @@
+CREATE TABLE public.answer_cache (prompt text PRIMARY KEY, answer text NOT NULL CHECK (length(trim(answer)) BETWEEN 1 AND 4000), expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+GRANT ALL ON public.answer_cache TO service_role;
+ALTER TABLE public.answer_cache ENABLE ROW LEVEL SECURITY;
+CREATE INDEX answer_cache_expiry_idx ON public.answer_cache(expires_at);
+CREATE TABLE public.sammy_knowledge (question_key text PRIMARY KEY, answer text NOT NULL CHECK (length(trim(answer)) BETWEEN 1 AND 4000), verified boolean NOT NULL DEFAULT false, source_label text, source_url text, verified_at timestamptz, expires_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now());
+GRANT ALL ON public.sammy_knowledge TO service_role;
+ALTER TABLE public.sammy_knowledge ENABLE ROW LEVEL SECURITY;
+CREATE INDEX sammy_verified_updated_idx ON public.sammy_knowledge(verified, updated_at DESC);
+CREATE TABLE public.sammy_knowledge_suggestions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), question text NOT NULL CHECK (length(trim(question)) BETWEEN 4 AND 1000), suggested_answer text NOT NULL CHECK (length(trim(suggested_answer)) BETWEEN 2 AND 2000), status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), created_at timestamptz NOT NULL DEFAULT now());
+GRANT ALL ON public.sammy_knowledge_suggestions TO service_role;
+ALTER TABLE public.sammy_knowledge_suggestions ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.sammy_knowledge(question_key,answer,verified,source_label,verified_at) VALUES ('What is Santa Santa Santa a reskin of?', 'Dug dug dug',true,'User-confirmed December 3, 2026',now()), ('Is X Mas Moby confirmed?', 'Yes',true,'User-confirmed December 3, 2026',now()), ('Is Santa Santa Santa confirmed?', 'Yes',true,'User-confirmed December 3, 2026',now());

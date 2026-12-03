@@ -4,6 +4,7 @@ import { UNITS } from "./codex-data";
 import { existsForWithAdditional } from "./mutation-exists-additional";
 import { MUTATIONS } from "./mutations";
 import { getSammyPersonalFactsAnswer } from "./sammy-personal-facts";
+import { confirmedBrainrotAnswer } from "./confirmed-brainrots";
 
 type Rule = { test: RegExp; answer: () => string };
 type Unit = (typeof UNITS)[number];
@@ -416,6 +417,8 @@ export function getQuestionDataContext(question: string): string {
 }
 
 export function quickAnswer(question: string): string | null {
+  const confirmed = confirmedBrainrotAnswer(question);
+  if (confirmed) return confirmed;
   const personalAnswer = getSammyPersonalFactsAnswer(question);
   const q = normalize(question);
   if (!q || NEEDS_WEB.test(q)) return null;
