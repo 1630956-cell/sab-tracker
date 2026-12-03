@@ -49,7 +49,6 @@ function secretLuckyBlockAnswer(q: string): string | null {
   return `${best.name} — Secret · ${best.income} · ${best.chance} drop chance (1 in ${oneIn}) from the Secret Lucky Block.`;
 }
 
-
 function requestedFields(q: string) {
   return {
     income: /\b(income|earn|earns|earning|per second|money|cash|dollars?|makes|make|making|generates?|produces?|\/s|\bps\b)\b/.test(q)
@@ -86,8 +85,6 @@ function findAllUnits(question: string, units: Unit[]): Unit[] {
       continue;
     }
 
-    // Compare same-length word windows so a typo in one Brainrot name
-    // does not force the entire question to be sent to AI.
     let bestScore = 0;
     for (let start = 0; start <= words.length - nameWords.length; start++) {
       const phrase = words.slice(start, start + nameWords.length);
@@ -108,8 +105,6 @@ function findAllUnits(question: string, units: Unit[]): Unit[] {
     if (bestScore >= 0.84) matches.push({ unit, score: bestScore, exact: false });
   }
 
-  // Exact mentions always win. Fuzzy matches are retained only when clearly
-  // stronger than the next candidate, preventing typo correction guessing.
   const exact = matches.filter((match) => match.exact).map((match) => match.unit);
   const fuzzy = matches.filter((match) => !match.exact).sort((a, b) => b.score - a.score);
   const selected = [...exact];
@@ -318,6 +313,7 @@ function bestObtainableOGAnswer(): string {
   if (!best) return "Strawberry Elephant ($750M/s) with 1,269 exist (Red Carpet spawn).";
   return `${best[0]} (${best[2]}) with ${best[6] ? best[6].toLocaleString() : "unpublished"} exist (${best[4] || "Red Carpet spawn"}).`;
 }
+
 function answerFromUpdates(question: string): string | null {
   if (!/\b(updates?|patch(?:es)?|changelog)\b/i.test(question)) return null;
   const ignored = new Set([
@@ -337,14 +333,8 @@ function answerFromUpdates(question: string): string | null {
   if (terms.length < 2) return null;
 
   const matches = UPDATES.map((update) => {
-    const searchable = normalize(
-      `${update.title} ${update.items.join(" ")}`
-    );
-
-    const matchedTerms = terms.filter((term) =>
-      searchable.includes(term)
-    );
-
+    const searchable = normalize(`${update.title} ${update.items.join(" ")}`);
+    const matchedTerms = terms.filter((term) => searchable.includes(term));
     return { update, matchedTerms };
   })
     .filter((match) => match.matchedTerms.length >= 2)
@@ -360,12 +350,13 @@ function answerFromUpdates(question: string): string | null {
 
   return `Update ${best.update.n}: ${best.update.title} (${best.update.date})\n${relevantItems.join("\n")}`;
 }
+
 const RULES: Rule[] = [
   { test: /\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b.*\bog\b|\bog\b.*\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b/i, answer: bestObtainableOGAnswer },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+(?:brainrot|unit)\b|\bmy (?:favorite|favourite|fav)\s+(?:brainrot|unit)\b/i, answer: () => "Meowl" },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+mutation\b|\bmy (?:favorite|favourite|fav)\s+mutation\b/i, answer: () => "Ying Yang" },
   { test: /\bcannelloni\b|hydra dragon/, answer: () => "Hydra Dragon Cannelloni — Secret — $300M/s" },
-{ test: /\b(?:what is|what's|name|who is|which is)\b.*\b(?:my )?(?:cat|cats|pet)(?:'s)?\b|\b(?:my )?(?:cat|cats|pet)(?:'s)?\b.*\b(?:name|called|is it)\b/i, answer: () => "Nova" },
+  { test: /\b(?:what is|what's|name|who is|which is)\b.*\b(?:my )?(?:cat|cats|pet)(?:'s)?\b|\b(?:my )?(?:cat|cats|pet)(?:'s)?\b.*\b(?:name|called|is it)\b/i, answer: () => "Nova" },
   { test: /\b(?:username|handle)\b|\bwho is sammy\b/i, answer: () => "Sammy" },
   { test: /\bwho (?:made|created|developed)\b.*\bgame\b/, answer: () => "Sammy" },
   { test: /\bstudio\b|\bcompany\b/, answer: () => "Do Big Studios" },
@@ -401,7 +392,6 @@ export function shouldDelegateToAi(question: string): boolean {
     /\b(favorite|favourite|fav)\b.*\b(taco|food|meal)\b/,
   ];
   if (intentPatterns.filter((pattern) => pattern.test(q)).length >= 2) return true;
-  // Multi-stat questions and other complete catalog matches stay local and free.
   if (quickAnswer(question) !== null) return false;
   if (findAllUnits(question, UNITS).length > 1) return true;
   const hasMutation = findRequestedMutation(q) !== null;
@@ -427,21 +417,43 @@ export function quickAnswer(question: string): string | null {
   if (personalAnswer) answers.push(personalAnswer);
   const luckyBlockAnswer = secretLuckyBlockAnswer(q);
   if (luckyBlockAnswer) answers.push(luckyBlockAnswer);
-  const bro = DB.bros.find((b) => q.includes(normalize(b.name)));
+
+  // Check obtain methods & recipes
+  const asksObtain = /\b(how (?:do|to) (?:i )?(?:get|obtain|find|catch)|where (?:do|to) (?:i )?(?:get|find)|obtain method|how is .* obtained)\b/.test(q);
   const asksRecipe = /\b(recipe|ingredients?|how (?:do|to) (?:i )?(?:make|craft)|what.*(?:make|craft|combine))\b/.test(q);
-  if (bro && asksRecipe) answers.push(bro.recipe);
-  const catalogAnswer = bro && asksRecipe ? null : answerFromCatalog(question);
+
+  // Bros recipes
+  const bro = DB.bros.find((b) => q.includes(normalize(b.name)));
+  if (bro && (asksRecipe || asksObtain)) {
+    answers.push(`${bro.name}: ${bro.recipe} (Bros Machine).`);
+  }
+
+  // Ritual recipes
+  const ritual = DB.rituals.find((r) => q.includes(normalize(r.name)) || q.includes(normalize(r.result)));
+  if (ritual && (asksRecipe || asksObtain)) {
+    answers.push(`${ritual.name}: ${ritual.recipe} → ${ritual.result}.`);
+  }
+
+  // Grail obtain methods
+  if (asksObtain) {
+    const grail = DB.grails.find((g) => q.includes(normalize(g.name)));
+    if (grail) {
+      answers.push(`${grail.name}: ${grail.obtain}.`);
+    }
+  }
+
+  const catalogAnswer = (bro && (asksRecipe || asksObtain)) || (ritual && (asksRecipe || asksObtain)) ? null : answerFromCatalog(question);
   if (catalogAnswer) answers.push(catalogAnswer);
 
-const updatesAnswer = answerFromUpdates(question);
-if (updatesAnswer) answers.push(updatesAnswer);
+  const updatesAnswer = answerFromUpdates(question);
+  if (updatesAnswer) answers.push(updatesAnswer);
   const asksBestOG = RANKING_WORDS.test(q) && /\bog\b/.test(q) && /\b(obtainable|obtain|available)\b/.test(q);
   for (const rule of RULES) {
     if (!rule.test.test(q)) continue;
     if ((asksBestOG || hasSpecificSource(q)) && rule.answer === bestObtainableOGAnswer) continue;
     const answer = rule.answer();
-if (personalAnswer && personalAnswer.toLowerCase().includes(answer.toLowerCase())) continue;
-if (!answers.includes(answer)) answers.push(answer);
+    if (personalAnswer && personalAnswer.toLowerCase().includes(answer.toLowerCase())) continue;
+    if (!answers.includes(answer)) answers.push(answer);
   }
   return answers.length ? [...new Set(answers)].join("\n") : null;
 }
