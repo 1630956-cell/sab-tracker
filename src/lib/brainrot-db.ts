@@ -46,6 +46,18 @@ export const CONTAINER_DROPS = {
     { name: "Baskito", income: "$16M/s" },
     { name: "Los Bunitos", income: "$4.2M/s" },
   ],
+  spookyLuckyBlock: [
+    { name: "Jack O' Lanternini", income: "$275M/s" },
+    { name: "Ghostini", income: "$120M/s" },
+    { name: "Spooky Spooky Sahur", income: "$42M/s" },
+    { name: "Pumpkinito", income: "$9M/s" },
+  ],
+  tacoLuckyBlock: [
+    { name: "El Taco Supremo", income: "$210M/s" },
+    { name: "Los Tacoritas", income: "$32M/s" },
+    { name: "Tacodrilo", income: "$15M/s" },
+    { name: "Tacolito", income: "$3.2M/s" },
+  ],
   losLuckyBlocks: [
     { name: "Los 67", income: "$13.5M/s" },
     { name: "Los Jobcitos", income: "$8M/s" },
@@ -89,7 +101,7 @@ export const DB = {
     { method: "Craft / OG Craft / Cyber Craft", how: "Feed a set recipe of Brainrots to get a specific one (e.g. Los Dragons from OG Craft)." },
     { method: "Bros Machine", how: "Added in update 75 (Nov 14, 2026) — pair 2 specific Brainrots + a cash fee to craft a Secret “Bros”. Update 77 added Bird Bros from Gobblino Uniciclino + Ventoliero Pavonero." },
     { method: "RNG Machine", how: "Roll randomized offers and claim them (was replaced by OG Craft in Sept 2026)." },
-    { method: "Lucky Blocks", how: "Open for random Brainrots — bought with cash, Robux, or dropped in events (Spooky, Festive, Taco, Skull, Heart blocks…)." },
+    { method: "Lucky Blocks", how: "Open for random Brainrots — bought with cash, Robux, or dropped in events (Spooky, Festive, Taco, Skull, Heart, Secret blocks…)." },
     { method: "Admin Abuse", how: "Sammy spawns rare Brainrots, gifts and server lotteries live on Saturdays and Taco Tuesday." },
     { method: "Rituals", how: "Place specific Brainrots together to summon a new one (e.g. 1x1x1x1, Ay Mi Gatito, Money Money Puggy → Los Puggies, Keyman Ritual)." },
     { method: "Eggs / incubator", how: "Hatch eggs from egg hunts, Jump for Eggs and Island Egg events." },
@@ -234,6 +246,26 @@ export const DB = {
     { name: "Spinny Bros", recipe: "Spinny Hammy + Lavadorito Spinito", income: "$61.5M/s · 15 min" },
     { name: "Noobini Bros", recipe: "Noobini Pizzanini + Noobini Santanini", income: "$11M/s · 5 min" },
   ] as { name: string; recipe: string; income: string }[],
+
+  rituals: [
+    { name: "Keyman Ritual", result: "Los Keymen", recipe: "Place Keyman into the Keyman Ritual Circle", update: 77 },
+    { name: "Money Money Puggy Ritual", result: "Los Puggies", recipe: "Place Money Money Puggy into the Puggy altar", update: 65 },
+    { name: "1x1x1x1 Ritual", result: "1x1x1x1", recipe: "Place 4 cursed components during midnight event", update: 23 },
+    { name: "Ay Mi Gatito Ritual", result: "Ay Mi Gatito", recipe: "Gatito circle ritual during full moon", update: 36 },
+  ],
+
+  grails: [
+    { name: "Los Dragons", obtain: "OG Craft Machine (Update 66)", income: "$425M/s", rarity: "Secret" },
+    { name: "Dragon Gingerini", obtain: "Santa Fuse (Update 28)", income: "$350M/s", rarity: "Secret" },
+    { name: "Strawberry Elephant", obtain: "Red Carpet / Conveyor spawn (Update 14)", income: "$750M/s", rarity: "OG" },
+    { name: "Meowl", obtain: "Indonesia Event (Update 21)", income: "$600M/s", rarity: "OG" },
+    { name: "Kitsune", obtain: "Admin Abuse spawn / Update 76", income: "$480M/s", rarity: "Secret" },
+    { name: "Keyman", obtain: "Admin Abuse spawn (Update 77)", income: "$2.4M/s", rarity: "Secret" },
+    { name: "Los Keymen", obtain: "Keyman Ritual (Update 77)", income: "$7.75M/s", rarity: "Secret" },
+    { name: "Celestial Pegasus", obtain: "Secret Lucky Block (0.05% drop)", income: "$175M/s", rarity: "Secret" },
+    { name: "Dragon Skeletonini", obtain: "Skull Lucky Block", income: "$325M/s", rarity: "Secret" },
+    { name: "Love Love Bear", obtain: "Heart Lucky Block", income: "$225M/s", rarity: "Secret" },
+  ],
 
   traits: [
     { name: "8×", note: "Strawberry" },
