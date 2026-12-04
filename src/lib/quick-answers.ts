@@ -1,4 +1,4 @@
-import { DB } from "./brainrot-db";
+import { DB, CONTAINER_DROPS } from "./brainrot-db";
 import { GAME, UPDATES } from "./game-data";
 import { UNITS } from "./codex-data";
 import { existsForWithAdditional } from "./mutation-exists-additional";
@@ -11,6 +11,31 @@ type Unit = (typeof UNITS)[number];
 
 const latest = UPDATES[0]!;
 const codes = DB.codes.filter((c) => c.status === "active").map((c) => c.code).join(", ");
+
+// Local question answers are deterministic for a deployed data snapshot. Cache both
+// successful and unsuccessful matches so routing never repeats the same scan twice.
+const QUICK_ANSWER_CACHE_LIMIT = 1_200;
+const quickAnswerCache = new Map<string, string | null>();
+const UNIT_MATCH_CACHE_LIMIT = 512;
+const unitMatchCache = new Map<string, Unit[]>();
+
+function lruGet<T>(cache: Map<string, T>, key: string): T | undefined {
+  if (!cache.has(key)) return undefined;
+  const value = cache.get(key)!;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+
+function lruSet<T>(cache: Map<string, T>, key: string, value: T, limit: number): void {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 function normalize(value: string): string {
   return value
@@ -35,6 +60,19 @@ function normalize(value: string): string {
     .trim()
     .replace(/\s+/g, " ");
 }
+
+type UnitSearchEntry = { unit: Unit; normalizedName: string; words: string[] };
+
+// Normalization is done once at module load, not once per question per Brainrot.
+const UNIT_SEARCH_ENTRIES: UnitSearchEntry[] = UNITS.map((unit) => {
+  const normalizedName = normalize(unit[0]);
+  return { unit, normalizedName, words: normalizedName.split(" ") };
+});
+const NORMALIZED_MUTATION_NAMES = MUTATIONS.map((mutation) => ({ name: mutation.name, normalized: normalize(mutation.name) }));
+const UPDATE_SEARCH_ENTRIES = UPDATES.map((update) => ({
+  update,
+  searchable: normalize(`${update.title} ${update.items.join(" ")}`),
+}));
 
 const NEEDS_WEB = /\b(leaks?|leaked|rumou?rs?|news|today|tonight|right now|currently|live|real name|player count|how many players)\b/;
 const SPECIFIC_SOURCE = /\b(lucky\s*blocks?|eggs?|craft(?:ing)?|machine|fuse|event|dig(?:ging)?|ritual|chest|drops?|crate)\b/;
@@ -76,29 +114,46 @@ function formatUnit(unit: Unit, fields: ReturnType<typeof requestedFields>, incl
 
 function findAllUnits(question: string, units: Unit[]): Unit[] {
   const normalizedQuestion = normalize(question);
+  if (!normalizedQuestion) return [];
+
+  const useSharedIndex = units === UNITS;
+  if (useSharedIndex) {
+    const cached = lruGet(unitMatchCache, normalizedQuestion);
+    if (cached !== undefined) return cached;
+  }
+
   const padded = ` ${normalizedQuestion} `;
   const words = normalizedQuestion.split(" ");
+  const entries: UnitSearchEntry[] = useSharedIndex
+    ? UNIT_SEARCH_ENTRIES
+    : units.map((unit) => {
+        const normalizedName = normalize(unit[0]);
+        return { unit, normalizedName, words: normalizedName.split(" ") };
+      });
   const matches: { unit: Unit; score: number; exact: boolean }[] = [];
 
-  for (const unit of units) {
-    const name = normalize(unit[0]);
-    const nameWords = name.split(" ");
-    if (!name || nameWords.some((word) => word.length < 3)) continue;
-    if (padded.includes(` ${name} `)) {
+  for (const entry of entries) {
+    const { unit, normalizedName, words: nameWords } = entry;
+    if (!normalizedName || nameWords.some((word) => word.length < 3)) continue;
+    if (padded.includes(` ${normalizedName} `)) {
       matches.push({ unit, score: 1, exact: true });
       continue;
     }
 
+    // Fuzzy matching is a fallback only. Pre-normalized names avoid repeated Unicode
+    // work, and length checks reject most candidates before edit-distance calculation.
     let bestScore = 0;
-    for (let start = 0; start <= words.length - nameWords.length; start++) {
-      const phrase = words.slice(start, start + nameWords.length);
+    for (let start = 0; start <= words.length - nameWords.length; start += 1) {
       let score = 0;
       let valid = true;
-      for (let i = 0; i < nameWords.length; i++) {
+      for (let i = 0; i < nameWords.length; i += 1) {
         const expected = nameWords[i]!;
-        const actual = phrase[i]!;
+        const actual = words[start + i]!;
         if (expected === actual) { score += 1; continue; }
-        if (expected.length < 5 || actual.length < 5) { valid = false; break; }
+        if (expected.length < 5 || actual.length < 5 || Math.abs(expected.length - actual.length) > 2) {
+          valid = false;
+          break;
+        }
         const distance = editDistance(expected, actual);
         const similarity = 1 - distance / Math.max(expected.length, actual.length);
         if (similarity < 0.8) { valid = false; break; }
@@ -113,23 +168,22 @@ function findAllUnits(question: string, units: Unit[]): Unit[] {
   const fuzzy = matches.filter((match) => !match.exact).sort((a, b) => b.score - a.score);
   const selected = [...exact];
   for (const match of fuzzy) {
-    if (match.score >= 0.84 && !selected.some((u) => u[0] === match.unit[0])) {
-      selected.push(match.unit);
-    }
+    if (match.score >= 0.84 && !selected.some((unit) => unit[0] === match.unit[0])) selected.push(match.unit);
   }
-  return [...new Map(selected.map((unit) => [unit[0], unit])).values()];
+  const result = [...new Map(selected.map((unit) => [unit[0], unit])).values()];
+  if (useSharedIndex) lruSet(unitMatchCache, normalizedQuestion, result, UNIT_MATCH_CACHE_LIMIT);
+  return result;
 }
 
 function findRequestedMutation(q: string): string | null {
   const padded = ` ${normalize(q)} `;
-  const names = MUTATIONS.map((mutation) => mutation.name);
-  const exact = names.find((name) => padded.includes(` ${normalize(name)} `));
-  if (exact) return exact;
+  const exact = NORMALIZED_MUTATION_NAMES.find((entry) => padded.includes(` ${entry.normalized} `));
+  if (exact) return exact.name;
 
   const words = normalize(q).split(" ");
   const candidates: { name: string; score: number }[] = [];
-  for (const name of names) {
-    const expectedWords = normalize(name).split(" ");
+  for (const { name, normalized } of NORMALIZED_MUTATION_NAMES) {
+    const expectedWords = normalized.split(" ");
     if (expectedWords.some((word) => word.length < 4)) continue;
     for (let start = 0; start <= words.length - expectedWords.length; start++) {
       const phrase = words.slice(start, start + expectedWords.length);
@@ -172,39 +226,40 @@ function findUnit(question: string): Unit | null {
   const q = normalize(question);
   if (!q) return null;
   const padded = ` ${q} `;
-  const exactMatches = UNITS.filter((unit) => {
-    const name = normalize(unit[0]);
-    return name.length >= 3 && padded.includes(` ${name} `);
-  }).sort((a, b) => normalize(b[0]).length - normalize(a[0]).length);
+  const exactMatches = UNIT_SEARCH_ENTRIES
+    .filter((entry) => entry.normalizedName.length >= 3 && padded.includes(` ${entry.normalizedName} `))
+    .sort((a, b) => b.normalizedName.length - a.normalizedName.length);
   if (exactMatches.length > 0) {
     const best = exactMatches[0]!;
     const second = exactMatches[1];
-    if (second && normalize(second[0]).length === normalize(best[0]).length) return null;
-    return best;
+    if (second && second.normalizedName.length === best.normalizedName.length) return null;
+    return best.unit;
   }
+
   const questionWords = q.split(" ");
   const candidates: { unit: Unit; score: number }[] = [];
-  for (const unit of UNITS) {
-    const nameWords = normalize(unit[0]).split(" ");
+  for (const entry of UNIT_SEARCH_ENTRIES) {
+    const nameWords = entry.words;
     if (nameWords.some((word) => word.length < 3) || nameWords.length > questionWords.length) continue;
     let bestScore = 0;
-    for (let start = 0; start <= questionWords.length - nameWords.length; start++) {
-      const phrase = questionWords.slice(start, start + nameWords.length);
+    for (let start = 0; start <= questionWords.length - nameWords.length; start += 1) {
       let total = 0;
       let valid = true;
-      for (let i = 0; i < nameWords.length; i++) {
+      for (let i = 0; i < nameWords.length; i += 1) {
         const expected = nameWords[i]!;
-        const actual = phrase[i]!;
+        const actual = questionWords[start + i]!;
         if (expected === actual) { total += 1; continue; }
-        if (expected.length < 5 || actual.length < 5) { valid = false; break; }
-        const distance = editDistance(expected, actual);
-        const similarity = 1 - distance / Math.max(expected.length, actual.length);
+        if (expected.length < 5 || actual.length < 5 || Math.abs(expected.length - actual.length) > 2) {
+          valid = false;
+          break;
+        }
+        const similarity = 1 - editDistance(expected, actual) / Math.max(expected.length, actual.length);
         if (similarity < 0.8) { valid = false; break; }
         total += similarity;
       }
       if (valid) bestScore = Math.max(bestScore, total / nameWords.length);
     }
-    if (bestScore >= 0.8) candidates.push({ unit, score: bestScore });
+    if (bestScore >= 0.8) candidates.push({ unit: entry.unit, score: bestScore });
   }
   candidates.sort((a, b) => b.score - a.score);
   const best = candidates[0];
@@ -337,8 +392,7 @@ function answerFromUpdates(question: string): string | null {
 
   if (terms.length < 2) return null;
 
-  const matches = UPDATES.map((update) => {
-    const searchable = normalize(`${update.title} ${update.items.join(" ")}`);
+  const matches = UPDATE_SEARCH_ENTRIES.map(({ update, searchable }) => {
     const matchedTerms = terms.filter((term) => searchable.includes(term));
     return { update, matchedTerms };
   })
@@ -356,10 +410,196 @@ function answerFromUpdates(question: string): string | null {
   return `Update ${best.update.n}: ${best.update.title} (${best.update.date})\n${relevantItems.join("\n")}`;
 }
 
+type DropRecord = {
+  name: string;
+  rarity?: string;
+  income?: string;
+  chance?: string;
+  chancePct?: number;
+  visual?: string;
+  appearance?: string;
+  description?: string;
+};
+
+type DropTable = { key: string; label: string; drops: DropRecord[] };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function humanizeBlockKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/\bLos Lucky Blocks\b/i, "Los Lucky Blocks")
+    .replace(/\b([a-z])/g, (letter) => letter.toUpperCase());
+}
+
+// Lucky Block records are indexed once. A table can be partial; missing drops or
+// chances are never filled in from assumptions.
+const DROP_TABLES: DropTable[] = Object.entries(
+  CONTAINER_DROPS as unknown as Record<string, unknown>,
+).map(([key, raw]) => ({
+  key,
+  label: humanizeBlockKey(key),
+  drops: Array.isArray(raw)
+    ? raw.filter((item): item is DropRecord => isRecord(item) && typeof item.name === "string")
+    : [],
+}));
+
+const VISUAL_BY_UNIT = new Map<string, string>();
+for (const table of DROP_TABLES) {
+  for (const drop of table.drops) {
+    const description = [drop.visual, drop.appearance, drop.description]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+    if (description && !VISUAL_BY_UNIT.has(normalize(drop.name))) {
+      VISUAL_BY_UNIT.set(normalize(drop.name), description.trim());
+    }
+  }
+}
+
+const MONTHS: Record<string, string> = {
+  jan: "january", january: "january", feb: "february", february: "february",
+  mar: "march", march: "march", apr: "april", april: "april", may: "may",
+  jun: "june", june: "june", jul: "july", july: "july", aug: "august", august: "august",
+  sep: "september", sept: "september", september: "september", oct: "october", october: "october",
+  nov: "november", november: "november", dec: "december", december: "december",
+};
+
+function getMonthYear(value: unknown): { month: string; year: string | null; day: number | null } | null {
+  if (typeof value !== "string") return null;
+  const words = normalize(value).split(" ");
+  const monthIndex = words.findIndex((word) => MONTHS[word]);
+  if (monthIndex < 0) return null;
+  const monthToken = words[monthIndex]!;
+  const year = words.find((word) => /^20\d{2}$/.test(word)) ?? null;
+  const dayToken = words.slice(monthIndex + 1).find((word) => /^\d{1,2}$/.test(word) && Number(word) >= 1 && Number(word) <= 31);
+  const day = dayToken ? Number(dayToken) : null;
+  return { month: MONTHS[monthToken]!, year, day };
+}
+
+function answerReleaseQuestion(question: string): string | null {
+  const q = normalize(question);
+  const asksRelease = /\b(came out|come out|released|release|added|introduced|debuted|debut)\b/.test(q)
+    && /\b(brainrots?|units?|characters?)\b/.test(q);
+  if (!asksRelease) return null;
+
+  const updateNumber = q.match(/\b(?:update|u)\s*(\d{1,3}(?:\.\d+)?)\b/);
+  if (updateNumber) {
+    const number = Number(updateNumber[1]);
+    const update = UPDATES.find((item) => Number(item.n) === number);
+    if (!update) return null;
+    const items = Array.isArray(update.items)
+      ? update.items.filter((item: unknown) => typeof item === "string" && item.trim())
+      : [];
+    const detail = items.length ? items.join("; ") : update.title;
+    return `Update ${update.n} (${update.date}) included: ${detail}.`;
+  }
+
+  const requestedDate = getMonthYear(q);
+  if (!requestedDate) return null;
+  const matches = UNITS.filter((unit) => {
+    const added = getMonthYear(unit[5]);
+    return Boolean(added && added.month === requestedDate.month
+      && (!requestedDate.year || !added.year || added.year === requestedDate.year)
+      && (requestedDate.day === null || added.day === requestedDate.day));
+  });
+  if (!matches.length) return null;
+  const monthLabel = requestedDate.month[0]!.toUpperCase() + requestedDate.month.slice(1);
+  const dayLabel = requestedDate.day === null ? "" : ` ${requestedDate.day}`;
+  const yearLabel = requestedDate.year ? ` ${requestedDate.year}` : "";
+  const names = matches.map((unit) => unit[0]);
+  return `Brainrots with a ${monthLabel}${dayLabel}${yearLabel} added date in the local roster (${names.length}): ${names.join(", ")}.`;
+}
+
+function formatDrop(drop: DropRecord): string {
+  const details = [drop.rarity, drop.income, drop.chance ? `${drop.chance} chance` : (typeof drop.chancePct === "number" ? `${drop.chancePct}% chance` : undefined)]
+    .filter((value): value is string => typeof value === "string" && value.length > 0);
+  return details.length ? `${drop.name} (${details.join(" · ")})` : drop.name;
+}
+
+function answerFromLuckyBlocks(question: string): string | null {
+  const q = normalize(question);
+  const asksDropList = /\b(what|which|list|show|name)\b/.test(q)
+    && /\b(lucky block|lucky blocks|block drops?|come out of|comes out of|drop from|drops from|inside the block)\b/.test(q);
+  const asksReverse = /\b(which|what)\b/.test(q)
+    && /\b(lucky block|lucky blocks|block)\b/.test(q)
+    && /\b(from|contains|come from|comes from|drop|drops|found in)\b/.test(q);
+
+  const namedTable = DROP_TABLES
+    .map((table) => {
+      const labelWords = normalize(table.label).split(" ").filter((word) => word !== "lucky");
+      const matched = labelWords.length > 0 && labelWords.every((word) => q.includes(word));
+      return { table, matched, length: labelWords.join(" ").length };
+    })
+    .filter((entry) => entry.matched)
+    .sort((a, b) => b.length - a.length)[0]?.table;
+
+  if (asksDropList && namedTable) {
+    if (!namedTable.drops.length) return null;
+    return `${namedTable.label}: ${namedTable.drops.map(formatDrop).join(", ")}.`;
+  }
+
+  if (asksReverse) {
+    const unit = findUnit(question);
+    if (!unit) return null;
+    const tables = DROP_TABLES.filter((table) => table.drops.some((drop) => normalize(drop.name) === normalize(unit[0])));
+    if (!tables.length) return null;
+    return `${unit[0]} is listed in: ${tables.map((table) => table.label).join(", ")}.`;
+  }
+  return null;
+}
+
+function isAppearanceQuestion(question: string): boolean {
+  const q = normalize(question);
+  return /\b(look like|looks like|looking like|appearance|visual description|describe .* visually|what .* look|how .* looks?)\b/.test(q);
+}
+
+function answerAppearanceQuestion(question: string): string | null {
+  if (!isAppearanceQuestion(question)) return null;
+  const units = findAllUnits(question, UNITS);
+  const unit = units[0] ?? findUnit(question);
+  if (!unit) return null;
+  const visual = VISUAL_BY_UNIT.get(normalize(unit[0]));
+  return visual ? `${unit[0]}: ${visual}.` : null;
+}
+
+function extractConcatenatedFacts(question: string): string | null {
+  const q = normalize(question)
+    .replace(/\bfav kid of tacos?\b/g, "fav kind of tacos")
+    .replace(/\bfav kind tacos?\b/g, "fav kind of tacos");
+  const facts: { index: number; value: string }[] = [];
+  const patterns: { regex: RegExp; value: string }[] = [
+    { regex: /\b(?:my name|who am i|what s my name)\b/g, value: "sammy" },
+    { regex: /\b(?:fav|favorite|favourite)\s+(?:(?:kind|type|style)\s+(?:of\s+)?)?tacos?\b/g, value: "carneasada" },
+    { regex: /\b(?:fav|favorite|favourite)\s+(?:brainrot|unit)\b/g, value: "meowl" },
+    { regex: /\b(?:fav|favorite|favourite)\s+mutation\b/g, value: "yinyang" },
+    { regex: /\b(?:my\s+)?(?:cat|cats|pet)(?:\s+name)?\b/g, value: "nova" },
+  ];
+  for (const { regex, value } of patterns) {
+    for (const match of q.matchAll(regex)) {
+      facts.push({ index: match.index ?? 0, value });
+    }
+  }
+  if (facts.length < 2) return null;
+  facts.sort((a, b) => a.index - b.index);
+  return facts.map((fact) => fact.value).join("");
+}
+
+/** True only for multi-fact clue chains that must be returned as one concatenated word. */
+export function isConcatenatedAnswerQuestion(question: string): boolean {
+  return extractConcatenatedFacts(question) !== null
+    || /\b(riddle|puzzle|decode|decipher|brain teaser)\b/i.test(question);
+}
+
+export function isAppearanceQuestionForAi(question: string): boolean {
+  return isAppearanceQuestion(question);
+}
+
 const RULES: Rule[] = [
   { test: /\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b.*\bog\b|\bog\b.*\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b/i, answer: bestObtainableOGAnswer },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+(?:brainrot|unit)\b|\bmy (?:favorite|favourite|fav)\s+(?:brainrot|unit)\b/i, answer: () => "Meowl" },
-  { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+mutation\b|\bmy (?:favorite|favourite|fav)\s+mutation\b/i, answer: () => "Ying Yang" },
+  { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+mutation\b|\bmy (?:favorite|favourite|fav)\s+mutation\b/i, answer: () => "Yin Yang" },
+  { test: /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b/i, answer: () => "carne asada" },
   { test: /\bcannelloni\b|hydra dragon/, answer: () => "Hydra Dragon Cannelloni — Secret — $300M/s" },
   { test: /\b(?:what is|what's|name|who is|which is)\b.*\b(?:my )?(?:cat|cats|pet)(?:'s)?\b|\b(?:my )?(?:cat|cats|pet)(?:'s)?\b.*\b(?:name|called|is it)\b/i, answer: () => "Nova" },
   { test: /\b(?:username|handle)\b|\bwho is sammy\b/i, answer: () => "Sammy" },
@@ -380,9 +620,35 @@ const RULES: Rule[] = [
   { test: /\b(best|highest|rarest|top) rarity\b/, answer: () => "OG" },
 ];
 
+/** Fast deterministic lookup. Results (including misses) are cached per server process. */
+export function quickAnswer(question: string): string | null {
+  const key = normalize(question);
+  if (!key) return null;
+  const cached = lruGet(quickAnswerCache, key);
+  if (cached !== undefined || quickAnswerCache.has(key)) return cached ?? null;
+  const answer = computeQuickAnswer(question);
+  lruSet(quickAnswerCache, key, answer, QUICK_ANSWER_CACHE_LIMIT);
+  return answer;
+}
+
+/** Exposed for tests and data-refresh hooks; normal requests never need to call this. */
+export function clearQuickAnswerCaches(): void {
+  quickAnswerCache.clear();
+  unitMatchCache.clear();
+}
+
 export function shouldDelegateToAi(question: string): boolean {
   const q = normalize(question);
   if (!q || NEEDS_WEB.test(q)) return false;
+  // Fully recognized clue chains are deterministic and should never wait for Gemini.
+  if (extractConcatenatedFacts(question)) return false;
+  // Appearance questions use verified visual metadata locally when available; otherwise
+  // they need descriptive-source retrieval rather than a guessed one-word answer.
+  if (isAppearanceQuestion(question) && answerAppearanceQuestion(question) === null) return true;
+  // Month/year and update-number release questions are served from the local update roster.
+  if (/\b(came out|come out|released|release|added|introduced|debuted|debut)\b/.test(q)
+      && /\b(brainrots?|units?|characters?)\b/.test(q)
+      && answerReleaseQuestion(question) === null) return true;
 
   const intentPatterns = [
     /\bmy name\b|\bwho am i\b|\busername\b|\bhandle\b/,
@@ -396,18 +662,25 @@ export function shouldDelegateToAi(question: string): boolean {
     /\breskin\b/,
   ];
 
-  // Compound / multi-question queries must always reach the AI
+  // Compound / multi-intent questions still reach the model. A straightforward
+  // request for one field across a few named units is deterministic and stays local.
   if (intentPatterns.filter((pattern) => pattern.test(q)).length >= 2) return true;
-  if (findAllUnits(question, UNITS).length > 1) return true;
+  const mentionedUnits = findAllUnits(question, UNITS);
+  if (mentionedUnits.length > 1) {
+    const fields = requestedFields(q);
+    const asksComparison = /\b(compare|versus|\bvs\b|better|worth|strategy|recommend|trade)\b/.test(q);
+    const simpleMultiStat = (fields.income || fields.rarity || fields.exists) && !asksComparison && mentionedUnits.length <= 10;
+    if (!simpleMultiStat) return true;
+  }
   if (/\b(riddle|riddles|puzzle|puzzles|decode|decipher|brain teaser)\b/i.test(q)) return true;
   if (hasSpecificSource(q) && RANKING_WORDS.test(q) && !secretLuckyBlockAnswer(q)) return true;
 
-  // Single Sammy fact lookups stay instant
+  // Single Sammy fact lookups and deterministic catalogue answers stay instant.
   if (getSammyPersonalFactsAnswer(question)) return false;
   if (quickAnswer(question) !== null) return false;
 
   const hasMutation = findRequestedMutation(q) !== null;
-  const hasUnit = findAllUnits(question, UNITS).length > 0;
+  const hasUnit = mentionedUnits.length > 0;
   const hasNumberClue = /\b(?:and|plus|then)\s+\d+\b/.test(q);
   return hasMutation && hasUnit && hasNumberClue;
 }
@@ -418,7 +691,16 @@ export function getQuestionDataContext(question: string): string {
   return `\nVERIFIED LOCAL GAME DATA FOR THIS QUESTION:\n${verifiedAnswer}\n\nThese values were calculated using the existing local game database.\nUse them as authoritative facts.\nNever replace a mutation-specific existence count with a base existence count.\nNever invent missing values.\n`;
 }
 
-export function quickAnswer(question: string): string | null {
+function computeQuickAnswer(question: string): string | null {
+  const concatenatedFacts = extractConcatenatedFacts(question);
+  if (concatenatedFacts) return concatenatedFacts;
+  const releaseAnswer = answerReleaseQuestion(question);
+  if (releaseAnswer) return releaseAnswer;
+  const luckyBlockAnswer = answerFromLuckyBlocks(question);
+  if (luckyBlockAnswer) return luckyBlockAnswer;
+  const visualAnswer = answerAppearanceQuestion(question);
+  if (visualAnswer) return visualAnswer;
+
   const confirmed = confirmedBrainrotAnswer(question);
   if (confirmed) return confirmed;
   const personalAnswer = getSammyPersonalFactsAnswer(question);
@@ -427,8 +709,8 @@ export function quickAnswer(question: string): string | null {
   if (/\bhacker elephants?\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephants?\b/.test(q)) return "1";
   const answers: string[] = [];
   if (personalAnswer) answers.push(personalAnswer);
-  const luckyBlockAnswer = secretLuckyBlockAnswer(q);
-  if (luckyBlockAnswer) answers.push(luckyBlockAnswer);
+  const secretBlockRankingAnswer = secretLuckyBlockAnswer(q);
+  if (secretBlockRankingAnswer) answers.push(secretBlockRankingAnswer);
 
   // Check obtain methods & recipes
   const asksObtain = /\b(how (?:do|to) (?:i )?(?:get|obtain|find|catch)|where (?:do|to) (?:i )?(?:get|find)|obtain method|how is .* obtained)\b/.test(q);
