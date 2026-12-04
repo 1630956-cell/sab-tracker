@@ -457,6 +457,118 @@ for (const table of DROP_TABLES) {
   }
 }
 
+// Visual descriptions are kept separately from name/income tuples. They are sourced
+// from the community wiki's character pages, not inferred from Brainrot names.
+VISUAL_BY_UNIT.set(
+  normalize("Pot Hotspot"),
+  "A skeletal figure with a phone embedded in its skull; the phone displays a Wi-Fi symbol, and the figure holds another phone.",
+);
+VISUAL_BY_UNIT.set(
+  normalize("Los Mobilis"),
+  "A two-character duo: Los Hotspotsitos is a mini skeleton with a phone for a head holding a phone, while Los Nooo My Hotspotsitos is a mini burrito character holding a phone.",
+);
+VISUAL_BY_UNIT.set(
+  normalize("Coco and Mallo"),
+  "Coco resembles a hot-chocolate cup with a red-and-white straw; Mallo resembles a marshmallow wearing a green-and-red scarf and a Santa hat.",
+);
+
+type VisualClue = { unit: string; token: string; description: string; pattern: RegExp };
+const VISUAL_CLUES: VisualClue[] = [
+  {
+    unit: "Los Mobilis",
+    token: "losmobilis",
+    description: VISUAL_BY_UNIT.get(normalize("Los Mobilis"))!,
+    pattern: /\b(?:duo|two characters|pair)\b.{0,70}\b(?:skeleton|burrito|phone)\b|\b(?:burrito|los nooo my hotspotsitos)\b.{0,70}\b(?:skeleton|phone)\b/i,
+  },
+  {
+    unit: "Pot Hotspot",
+    token: "pothotspot",
+    description: VISUAL_BY_UNIT.get(normalize("Pot Hotspot"))!,
+    pattern: /\bskeleton\b.{0,70}\b(?:phone|cellphone|mobile)\b|\b(?:phone|cellphone|mobile)\b.{0,70}\bskeleton\b/i,
+  },
+];
+
+// Curated seasonal facts supplement the generated AI_CONTEXT snapshot. Keep statuses
+// and provenance explicit so player-reported leaks are never promoted to released units.
+const SEASONAL_KNOWLEDGE_CONTEXT = `CURRENT SEASONAL KNOWLEDGE (checked 2026-12-04):
+VISUAL LOOKUP — Pot Hotspot: skeletal figure / skeleton holding a phone; phone is embedded in its skull and shows a Wi-Fi symbol; it holds a second phone. This is the best match for the clue "a skeleton holding a phone".
+VISUAL LOOKUP — Los Mobilis: duo featuring Los Hotspotsitos (mini skeleton with phone for a head, holding a phone) and Los Nooo My Hotspotsitos (mini burrito holding a phone). Use this when the clue describes a pair/duo or mentions a burrito as well as a skeleton.
+CURRENT COMMUNITY-WIKI ENTRY (recent content; details may change) — Coco and Mallo: Secret; base income $15.5M/s; obtained from the 2026 Advent Calendar (stealing is also possible). Visual description: Coco is a hot-chocolate cup with a red-and-white straw; Mallo is a marshmallow with a green-and-red scarf and Santa hat. The page was updated 2026-12-03. The exact numbered calendar day is NOT stated on that page.
+CALENDAR DAY CLAIM — The player reports that Coco and Mallo may be the Day 14 reward. Treat the exact Day 14 assignment as UNVERIFIED until an in-game reward screen or reliable dated source confirms it. A Day 14 date in a December 1-start calendar would be in the future as of 2026-12-04; do not present it as already claimed.
+CALENDAR LENGTH — The 2025 calendar ran December 1–25. The 2026 calendar started December 1, but its full duration / 25-day length was not confirmed in the sources checked on 2026-12-04. Do not carry 2025's 25-day schedule over as a 2026 fact.
+PLAYER-REPORTED LEAK — An unreleased elf-themed design resembling Bat-in-the-Box. Official name, rarity, income, release date and obtain method are unknown.
+PLAYER-REPORTED LEAK — An unreleased duo design resembling a gingerbread character and a Christmas tree. Official name, rarity, income, release date and obtain method are unknown. Keep this separate from Coco and Mallo, whose current wiki description is hot chocolate + marshmallow.
+BASE REPORT — The player reports two new base designs whose names have not been revealed. Record as player-reported; do not invent names. A December 2, 2026 guide separately reports one new base skin confirmed for the 2026 calendar, without naming it; it is not established whether that refers to one of the two reported designs.`;
+
+export function getSeasonalKnowledgeContext(): string {
+  return SEASONAL_KNOWLEDGE_CONTEXT;
+}
+
+function matchVisualClue(question: string): { unit: string; token: string; description: string; index: number } | null {
+  const q = normalize(question);
+  for (const clue of VISUAL_CLUES) {
+    const match = clue.pattern.exec(q);
+    if (match) return { unit: clue.unit, token: clue.token, description: clue.description, index: match.index };
+  }
+  return null;
+}
+
+function answerSeasonalKnowledge(question: string): string | null {
+  const q = normalize(question);
+  if (!q) return null;
+  // Do not let a dated snapshot answer a genuinely live/latest-news request.
+  if (/\b(today|tonight|right now|currently|live|latest|newest|breaking|this week)\b/.test(q)) return null;
+
+  const asksAppearance = /\b(look like|looks like|appearance|visual|describe|resemble|resembles)\b/.test(q);
+  const asksIncome = requestedFields(q).income || /\b(15 5m|15 5 million)\b/.test(q);
+  const asksRarity = /\b(rarity|what rarity|which rarity|secret|og)\b/.test(q);
+  const asksObtain = /\b(obtain|obtained|get|where|how do i get|source|calendar|day)\b/.test(q);
+
+  const cocoMentioned = /\bcoco and mallo\b|\bcoco mallo\b|\bcoco\b.{0,20}\bmallo\b|\b15 5m\b.{0,40}\b(calendar|advent)\b/.test(q);
+  if (cocoMentioned) {
+    if (asksAppearance) return `Coco and Mallo: Coco resembles a hot-chocolate cup with a red-and-white straw; Mallo resembles a marshmallow wearing a green-and-red scarf and a Santa hat.`;
+    if (/\b(day\s*14|14th day|fourteenth day)\b/.test(q)) {
+      return `Coco and Mallo is a Secret Brainrot earning $15.5M/s and is listed as an Advent Calendar reward. The exact Day 14 assignment is not confirmed by the source checked; treat Day 14 as unverified.`;
+    }
+    if (asksIncome) return "Coco and Mallo — $15.5M/s base income.";
+    if (asksRarity) return "Coco and Mallo — Secret.";
+    if (asksObtain) return "Coco and Mallo is obtained from the 2026 Advent Calendar; the exact numbered day is unverified. Stealing is also possible.";
+    return "Coco and Mallo — Secret · $15.5M/s · 2026 Advent Calendar reward. The wiki entry was updated December 3, 2026.";
+  }
+
+  const asksLeak = /\b(leak|leaked|leaks|unreleased|upcoming|new)\b/.test(q);
+  const mentionsElfBat = /\b(elf|elf version|elf variant)\b/.test(q) && /\b(bat in the box|bat-in-the-box|bat box)\b/.test(q);
+  if (mentionsElfBat && (asksLeak || asksAppearance || /\b(what|which|who|name)\b/.test(q))) {
+    return "Player-reported leak: an unreleased elf-themed design resembling Bat-in-the-Box. Its official name, rarity, income, release date and obtain method are unconfirmed.";
+  }
+
+  const mentionsGingerTree = /\b(gingerbread|ginger bread)\b/.test(q) && /\b(christmas tree|xmas tree|tree)\b/.test(q);
+  if (mentionsGingerTree && (asksLeak || asksAppearance || /\b(duo|what|which|name)\b/.test(q))) {
+    return "Player-reported leak: an unnamed duo resembling a gingerbread character and a Christmas tree. It is not verified as Coco and Mallo; the current Coco and Mallo page describes a hot-chocolate cup and a marshmallow. No official name or stats are confirmed for this leaked duo.";
+  }
+
+  if (/\b(base|bases|base skin|base skins)\b/.test(q) && /\b(new|christmas|upcoming|leak|leaked|confirmed)\b/.test(q)) {
+    return "Base information: your report describes two new base designs, with both names still unconfirmed. A December 2, 2026 guide also reports a new 2026 Advent Calendar base skin but does not name it. It is not established whether that skin overlaps with the two reported designs; do not invent names.";
+  }
+
+  if (/\b(calendar|advent calendar)\b/.test(q) && /\b(25 days|25 day|how many days|duration|day 14|14th day|fourteenth day|lasts|last)\b/.test(q)) {
+    if (/\b(day 14|14th day|fourteenth day)\b/.test(q)) {
+      return "The 2026 Advent Calendar started December 1. Coco and Mallo is documented as an Advent Calendar reward, but the exact Day 14 assignment is unverified. The 2025 calendar had a Day 14 login-streak reward, which was separate from its daily door reward.";
+    }
+    return "The 2025 Advent Calendar ran December 1–25. The 2026 calendar started December 1, but I do not have verified confirmation that its duration is exactly 25 days.";
+  }
+
+  if (/\b(new christmas brainrots?|christmas brainrots?|new advent calendar brainrots?)\b/.test(q)) {
+    return "A documented 2026 Advent Calendar addition is Coco and Mallo (Secret, $15.5M/s). Two other designs in your report remain leaks: an elf-themed Bat-in-the-Box lookalike and an unnamed gingerbread-and-Christmas-tree duo. Do not treat those leaks as released Brainrots.";
+  }
+
+  if (/\b(new leaks?|any leaks?|what leaks?|christmas leaks?)\b/.test(q)) {
+    return "Player-reported Christmas leaks: (1) an elf-themed Bat-in-the-Box lookalike, and (2) an unnamed duo resembling a gingerbread character and a Christmas tree. Names, stats, release dates and obtain methods are unconfirmed.";
+  }
+
+  return null;
+}
+
 const MONTHS: Record<string, string> = {
   jan: "january", january: "january", feb: "february", february: "february",
   mar: "march", march: "march", apr: "april", april: "april", may: "may",
@@ -503,12 +615,15 @@ function answerReleaseQuestion(question: string): string | null {
       && (!requestedDate.year || !added.year || added.year === requestedDate.year)
       && (requestedDate.day === null || added.day === requestedDate.day));
   });
-  if (!matches.length) return null;
+  const seasonalMatches = requestedDate.month === "december" && (!requestedDate.year || requestedDate.year === "2026") && requestedDate.day === null
+    ? ["Coco and Mallo (Advent Calendar addition; exact release day not established)"]
+    : [];
+  if (!matches.length && !seasonalMatches.length) return null;
   const monthLabel = requestedDate.month[0]!.toUpperCase() + requestedDate.month.slice(1);
   const dayLabel = requestedDate.day === null ? "" : ` ${requestedDate.day}`;
   const yearLabel = requestedDate.year ? ` ${requestedDate.year}` : "";
-  const names = matches.map((unit) => unit[0]);
-  return `Brainrots with a ${monthLabel}${dayLabel}${yearLabel} added date in the local roster (${names.length}): ${names.join(", ")}.`;
+  const names = [...matches.map((unit) => unit[0]), ...seasonalMatches];
+  return `Brainrots with a ${monthLabel}${dayLabel}${yearLabel} added date in the local roster or seasonal tracker (${names.length}): ${names.join(", ")}. Exact day is not established for seasonal-only records.`;
 }
 
 function formatDrop(drop: DropRecord): string {
@@ -551,16 +666,21 @@ function answerFromLuckyBlocks(question: string): string | null {
 
 function isAppearanceQuestion(question: string): boolean {
   const q = normalize(question);
-  return /\b(look like|looks like|looking like|appearance|visual description|describe .* visually|what .* look|how .* looks?)\b/.test(q);
+  return /\b(look like|looks like|looking like|appearance|visual description|describe .* visually|what .* look|how .* looks?|what does .* resemble|what .* resembles?)\b/.test(q)
+    || matchVisualClue(question) !== null;
 }
 
 function answerAppearanceQuestion(question: string): string | null {
   if (!isAppearanceQuestion(question)) return null;
+  const seasonal = answerSeasonalKnowledge(question);
+  if (seasonal && /Coco and Mallo:/.test(seasonal)) return seasonal;
+  const clue = matchVisualClue(question);
+  if (clue) return `${clue.unit}: ${clue.description}`;
   const units = findAllUnits(question, UNITS);
   const unit = units[0] ?? findUnit(question);
   if (!unit) return null;
   const visual = VISUAL_BY_UNIT.get(normalize(unit[0]));
-  return visual ? `${unit[0]}: ${visual}.` : null;
+  return visual ? `${unit[0]}: ${visual}` : null;
 }
 
 function extractConcatenatedFacts(question: string): string | null {
@@ -569,17 +689,21 @@ function extractConcatenatedFacts(question: string): string | null {
     .replace(/\bfav kind tacos?\b/g, "fav kind of tacos");
   const facts: { index: number; value: string }[] = [];
   const patterns: { regex: RegExp; value: string }[] = [
-    { regex: /\b(?:my name|who am i|what s my name)\b/g, value: "sammy" },
-    { regex: /\b(?:fav|favorite|favourite)\s+(?:(?:kind|type|style)\s+(?:of\s+)?)?tacos?\b/g, value: "carneasada" },
+    { regex: /\b(?:my name|who am i|what is my name|what s my name)\b/g, value: "sammy" },
+    { regex: /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b/g, value: "carneasada" },
     { regex: /\b(?:fav|favorite|favourite)\s+(?:brainrot|unit)\b/g, value: "meowl" },
     { regex: /\b(?:fav|favorite|favourite)\s+mutation\b/g, value: "yinyang" },
     { regex: /\b(?:my\s+)?(?:cat|cats|pet)(?:\s+name)?\b/g, value: "nova" },
   ];
   for (const { regex, value } of patterns) {
-    for (const match of q.matchAll(regex)) {
-      facts.push({ index: match.index ?? 0, value });
-    }
+    for (const match of q.matchAll(regex)) facts.push({ index: match.index ?? 0, value });
   }
+
+  // A visual description is a valid clue segment in an answer chain. This fixes
+  // questions such as: "what brainrot looks like a skeleton holding a phone plus my name".
+  const visualClue = matchVisualClue(q);
+  if (visualClue) facts.push({ index: visualClue.index, value: visualClue.token });
+
   if (facts.length < 2) return null;
   facts.sort((a, b) => a.index - b.index);
   return facts.map((fact) => fact.value).join("");
@@ -596,6 +720,7 @@ export function isAppearanceQuestionForAi(question: string): boolean {
 }
 
 const RULES: Rule[] = [
+  { test: /\b(?:my name|who am i|what is my name|what s my name)\b/i, answer: () => "Sammy" },
   { test: /\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b.*\bog\b|\bog\b.*\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b/i, answer: bestObtainableOGAnswer },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+(?:brainrot|unit)\b|\bmy (?:favorite|favourite|fav)\s+(?:brainrot|unit)\b/i, answer: () => "Meowl" },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+mutation\b|\bmy (?:favorite|favourite|fav)\s+mutation\b/i, answer: () => "Yin Yang" },
@@ -694,6 +819,10 @@ export function getQuestionDataContext(question: string): string {
 function computeQuickAnswer(question: string): string | null {
   const concatenatedFacts = extractConcatenatedFacts(question);
   if (concatenatedFacts) return concatenatedFacts;
+  // Specific curated seasonal/leak records are answerable locally even when the
+  // question contains words such as "leak" or "currently" that otherwise force web.
+  const seasonalAnswer = answerSeasonalKnowledge(question);
+  if (seasonalAnswer) return seasonalAnswer;
   const releaseAnswer = answerReleaseQuestion(question);
   if (releaseAnswer) return releaseAnswer;
   const luckyBlockAnswer = answerFromLuckyBlocks(question);
@@ -703,8 +832,9 @@ function computeQuickAnswer(question: string): string | null {
 
   const confirmed = confirmedBrainrotAnswer(question);
   if (confirmed) return confirmed;
-  const personalAnswer = getSammyPersonalFactsAnswer(question);
   const q = normalize(question);
+  if (/\b(?:my name|who am i|what is my name|what s my name)\b/.test(q)) return "Sammy";
+  const personalAnswer = getSammyPersonalFactsAnswer(question);
   if (!q || NEEDS_WEB.test(q)) return null;
   if (/\bhacker elephants?\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephants?\b/.test(q)) return "1";
   const answers: string[] = [];
