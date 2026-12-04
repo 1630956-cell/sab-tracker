@@ -1,5 +1,6 @@
 import { AI_CONTEXT, AI_CONTEXT_CORE } from "./ai-context";
 import { getSeasonalKnowledgeContext } from "./quick-answers";
+import { getVerifiedBrainrotCorrectionsContext } from "./brainrot-data-corrections";
 
 const STOP_WORDS = new Set([
   "what", "is", "the", "a", "an", "how", "do", "does", "can", "i", "you", "it",
@@ -51,7 +52,8 @@ function lruSet(cache: Map<string, CacheValue>, key: string, value: string): voi
 
 // Build the inverted index once when this module is loaded. Query work is proportional
 // to postings for the query's terms, not to the full context length.
-const contextLines = `${AI_CONTEXT}\n\n${getSeasonalKnowledgeContext()}`.split("\n");
+const VERIFIED_CORRECTIONS_CONTEXT = getVerifiedBrainrotCorrectionsContext();
+const contextLines = `${AI_CONTEXT}\n\n${getSeasonalKnowledgeContext()}\n\n${VERIFIED_CORRECTIONS_CONTEXT}`.split("\n");
 const postings = new Map<string, Posting[]>();
 const documentFrequency = new Map<string, number>();
 
@@ -76,7 +78,11 @@ const retrievalCache = new Map<string, CacheValue>();
 
 function fallbackContext(maxCharacters: number): string {
   if (maxCharacters <= 0) return "";
-  return AI_CONTEXT_CORE.slice(0, Math.min(maxCharacters, FALLBACK_CHARACTERS));
+  // Always retain verified overrides in fallback context. Reserve their characters
+  // first so a stale generated snapshot cannot contradict a corrected record.
+  const correctionSuffix = VERIFIED_CORRECTIONS_CONTEXT ? `\n\n${VERIFIED_CORRECTIONS_CONTEXT}` : "";
+  const coreLimit = Math.max(0, Math.min(FALLBACK_CHARACTERS, maxCharacters - correctionSuffix.length));
+  return `${AI_CONTEXT_CORE.slice(0, coreLimit)}${correctionSuffix}`.slice(0, maxCharacters);
 }
 
 /**
