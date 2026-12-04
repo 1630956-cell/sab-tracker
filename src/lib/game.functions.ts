@@ -16,6 +16,11 @@ const tracker = new RepeatTracker();
 const MAX_VERSIONED_CACHE_ENTRIES = 700;
 const MAX_RECENT_CACHE_ENTRIES = 500;
 const MAX_IN_FLIGHT_AI_REQUESTS = 150;
+
+// Bump this only when bundled/static SAB facts or answer semantics materially change.
+// Global wiki revision strings are intentionally excluded from answer-cache keys.
+const ANSWER_CACHE_SCHEMA = "word-v6";
+const STATIC_KNOWLEDGE_VERSION = "sab-static-2026-12-04-v1";
 const answerCache = new Map<string, { text: string; expiresAt: number }>();
 const recentAnswerCache = new Map<string, { text: string; expiresAt: number }>();
 const aiInFlight = new Map<string, Promise<string>>();
@@ -50,12 +55,54 @@ async function getSupabaseCacheClient() {
   return supabaseAdmin;
 }
 
-function normalizeCacheKey(prompt: string, sourceVersion: string): string {
-  return `word-v5:${sourceVersion}:${normalizeKnowledgeText(prompt).slice(0, 2_000)}`;
+function normalizeCacheKey(prompt: string, sourceFingerprint: string): string {
+  // Fingerprint only the relevant wiki excerpt. An unrelated page revision must
+  // not invalidate a cached answer for this question.
+  return `${ANSWER_CACHE_SCHEMA}:${sourceFingerprint}:${normalizeKnowledgeText(prompt).slice(0, 2_000)}`;
+}
+
+function hashText(value: string): string {
+  // Deterministic non-cryptographic fingerprint; cache-key collision resistance
+  // is sufficient here and no runtime crypto dependency is required.
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ (code + index), 0x85ebca6b) >>> 0;
+  }
+  return `${first.toString(36)}${second.toString(36)}`;
+}
+
+function getCacheSourceFingerprint(relevantWikiContext: string): string {
+  const normalizedContext = normalizeKnowledgeText(relevantWikiContext).slice(0, 16_000);
+  const wikiFingerprint = normalizedContext ? hashText(normalizedContext) : "no-relevant-wiki-context";
+  return `${STATIC_KNOWLEDGE_VERSION}:${wikiFingerprint}`;
 }
 
 function normalizeRecentKey(prompt: string): string {
   return normalizeKnowledgeText(prompt).slice(0, 2_000);
+}
+
+/** A non-empty chat history alone must never disable caching for standalone questions. */
+function isContextualFollowUp(
+  prompt: string,
+  history: { role: "user" | "assistant"; content: string }[],
+): boolean {
+  if (history.length === 0) return false;
+  const question = normalizeKnowledgeText(prompt).toLowerCase().trim();
+  if (!question) return false;
+
+  const continuationAtStart = /^(?:same(?: thing)?|which one|the other one|tell me more|explain more)\b/;
+  if (continuationAtStart.test(question)) return true;
+
+  const fragmentFollowUp = /^(?:and|but|also)\s+(?:the )?(?:income|price|rarity|recipe|ingredients|appearance|obtainment|drop chance|multiplier)\b/;
+  if (fragmentFollowUp.test(question)) return true;
+
+  const unresolvedReference = /\b(?:it|its|they|their|them|those|these|that one|this one|the previous one|the same one|the other one|the (?:first|second|third|last) one|the one you (?:mentioned|said|picked|listed))\b/;
+  if (unresolvedReference.test(question)) return true;
+
+  return /\b(?:what about|how about)\s+(?:it|that|them|those|this|the same|the other)\b|\b(?:same as before|do that again|what was that|what did you say|continue|go on)\b/.test(question);
 }
 
 function getRecentAnswer(prompt: string): string | null {
@@ -80,8 +127,8 @@ function saveRecentAnswer(prompt: string, text: string): void {
   lruSet(recentAnswerCache, key, { text, expiresAt: Date.now() + ttl }, MAX_RECENT_CACHE_ENTRIES);
 }
 
-function getMemoryCachedAnswer(prompt: string, sourceVersion: string): string | null {
-  const key = normalizeCacheKey(prompt, sourceVersion);
+function getMemoryCachedAnswer(prompt: string, sourceFingerprint: string): string | null {
+  const key = normalizeCacheKey(prompt, sourceFingerprint);
   const entry = lruGet(answerCache, key);
   if (!entry) return null;
   if (Date.now() >= entry.expiresAt) {
@@ -94,10 +141,10 @@ function getMemoryCachedAnswer(prompt: string, sourceVersion: string): string | 
 function saveMemoryCachedAnswer(
   prompt: string,
   text: string,
-  sourceVersion: string,
+  sourceFingerprint: string,
   expiresAt = Date.now() + answerRetentionMs(prompt),
 ): void {
-  const key = normalizeCacheKey(prompt, sourceVersion);
+  const key = normalizeCacheKey(prompt, sourceFingerprint);
   lruSet(answerCache, key, { text, expiresAt }, MAX_VERSIONED_CACHE_ENTRIES);
 }
 
@@ -139,32 +186,53 @@ async function getCuratedDatabaseAnswer(prompt: string): Promise<string | null> 
   }
 }
 
-async function getCachedAnswer(prompt: string, sourceVersion: string): Promise<string | null> {
-  const memoryAnswer = getMemoryCachedAnswer(prompt, sourceVersion);
+async function getCachedAnswer(
+  prompt: string,
+  sourceFingerprint: string,
+  legacyWikiVersion?: string,
+): Promise<string | null> {
+  const currentKey = normalizeCacheKey(prompt, sourceFingerprint);
+  const memoryAnswer = getMemoryCachedAnswer(prompt, sourceFingerprint);
   if (memoryAnswer) return memoryAnswer;
 
   try {
     const client = await getSupabaseCacheClient();
     if (!client) return null;
+
+    // Read the new content-fingerprint key and, when supplied, the exact old v5
+    // key in one query. A matching v5 row is safe to promote only when its global
+    // wiki revision string exactly matches this request's current version.
+    const legacyKey = legacyWikiVersion
+      ? `word-v5:${legacyWikiVersion}:${normalizeKnowledgeText(prompt).slice(0, 2_000)}`
+      : null;
+    const keys = legacyKey ? [currentKey, legacyKey] : [currentKey];
     const { data, error } = await client
       .from("answer_cache")
-      .select("answer, expires_at")
-      .eq("prompt", normalizeCacheKey(prompt, sourceVersion))
-      .gt("expires_at", new Date().toISOString())
-      .maybeSingle();
-    if (error || typeof data?.answer !== "string" || !data.answer.trim()) return null;
-    const expiry = typeof data.expires_at === "string" ? Date.parse(data.expires_at) : NaN;
-    saveMemoryCachedAnswer(prompt, data.answer, sourceVersion, Number.isFinite(expiry) ? expiry : undefined);
-    return data.answer;
+      .select("prompt, answer, expires_at")
+      .in("prompt", keys)
+      .gt("expires_at", new Date().toISOString());
+    if (error || !Array.isArray(data)) return null;
+
+    const row = data.find((item) => item.prompt === currentKey)
+      ?? (legacyKey ? data.find((item) => item.prompt === legacyKey) : undefined);
+    if (typeof row?.answer !== "string" || !row.answer.trim()) return null;
+
+    const expiry = typeof row.expires_at === "string" ? Date.parse(row.expires_at) : NaN;
+    saveMemoryCachedAnswer(prompt, row.answer, sourceFingerprint, Number.isFinite(expiry) ? expiry : undefined);
+
+    // Promote an exact-version v5 hit into v6 asynchronously. It will then survive
+    // unrelated wiki page revisions without requiring the legacy lookup again.
+    if (row.prompt === legacyKey) void saveCachedAnswer(prompt, row.answer, sourceFingerprint);
+    return row.answer;
   } catch {
     return null;
   }
 }
 
-async function saveCachedAnswer(prompt: string, text: string, sourceVersion: string): Promise<void> {
-  const key = normalizeCacheKey(prompt, sourceVersion);
+async function saveCachedAnswer(prompt: string, text: string, sourceFingerprint: string): Promise<void> {
+  const key = normalizeCacheKey(prompt, sourceFingerprint);
   const expiresAt = new Date(Date.now() + answerRetentionMs(prompt)).toISOString();
-  saveMemoryCachedAnswer(prompt, text, sourceVersion, Date.parse(expiresAt));
+  saveMemoryCachedAnswer(prompt, text, sourceFingerprint, Date.parse(expiresAt));
   saveRecentAnswer(prompt, text);
 
   try {
@@ -322,9 +390,10 @@ async function generateAiContent(
 }
 
 async function generateAiContentShared(key: string | null, factory: () => Promise<string>): Promise<string> {
-  if (!key || aiInFlight.size >= MAX_IN_FLIGHT_AI_REQUESTS) return factory();
+  if (!key) return factory();
   const existing = aiInFlight.get(key);
   if (existing) return existing;
+  if (aiInFlight.size >= MAX_IN_FLIGHT_AI_REQUESTS) return factory();
   const pending = Promise.resolve().then(factory);
   aiInFlight.set(key, pending);
   try {
@@ -426,21 +495,22 @@ export const askGemini = createServerFn({ method: "POST" })
       return { text: "Can't help you with that.", error: null };
     }
 
-    const hasHistory = data.history.length > 0;
-    const contextual = hasHistory && /\b(it|its|they|their|those|that|them|instead|same|previous|again|more)\b|^(?:and|but|also)\b/i.test(data.prompt);
     const timeSensitive = isTimeSensitiveQuestion(data.prompt);
+    const deterministicAnswer = !timeSensitive ? quickAnswer(data.prompt) : null;
 
-    // Check the deterministic local engine before any Supabase, wiki, or model work.
-    if (!contextual && !timeSensitive) {
-      const quick = quickAnswer(data.prompt);
-      if (quick && !shouldDelegateToAi(data.prompt)) {
-        return { text: cleanAiAnswer(data.prompt, quick), error: null };
-      }
+    // A non-empty chat history does not mean the current question depends on it.
+    // Only genuine follow-ups bypass shared caches and retain prior turns.
+    const contextual = deterministicAnswer === null && isContextualFollowUp(data.prompt, data.history);
+    const reusableQuestion = !contextual && !timeSensitive;
+
+    // Deterministic local answers always win and need no Supabase/wiki/Gemini call.
+    if (reusableQuestion && deterministicAnswer && !shouldDelegateToAi(data.prompt)) {
+      return { text: cleanAiAnswer(data.prompt, deterministicAnswer), error: null };
     }
 
-    // Repeated non-live questions can reuse the last answer without importing Supabase,
-    // refreshing wiki context, or opening a Gemini stream.
-    if (!hasHistory && !contextual && !timeSensitive) {
+    // Also check the process-local repeat cache when chat history exists, as long
+    // as this prompt is standalone. This makes Q2 -> Q1 -> Q2 hit the cache again.
+    if (reusableQuestion) {
       const recent = getRecentAnswer(data.prompt);
       if (recent) return { text: recent, error: null };
     }
@@ -448,12 +518,20 @@ export const askGemini = createServerFn({ method: "POST" })
     const localDataContext = getQuestionDataContext(data.prompt);
     const wikiKnowledgePromise = getSabWikiKnowledge(data.prompt);
     let wikiKnowledge: Awaited<ReturnType<typeof getSabWikiKnowledge>>;
+    let sourceFingerprint = `${STATIC_KNOWLEDGE_VERSION}:contextual-or-live`;
 
-    if (!hasHistory) {
-      const curatedPromise = timeSensitive ? Promise.resolve(null) : getCuratedDatabaseAnswer(data.prompt);
-      const [curated, wiki] = await Promise.all([curatedPromise, wikiKnowledgePromise]);
+    if (reusableQuestion) {
+      // Check verified curated facts and persistent AI cache even in an ongoing
+      // conversation. Use the content fingerprint of the relevant wiki excerpt,
+      // not the global revision vector, so unrelated wiki edits do not invalidate it.
+      const [curated, wiki] = await Promise.all([
+        getCuratedDatabaseAnswer(data.prompt),
+        wikiKnowledgePromise,
+      ]);
       wikiKnowledge = wiki;
-      const cached = await getCachedAnswer(data.prompt, wikiKnowledge.version);
+      sourceFingerprint = getCacheSourceFingerprint(wikiKnowledge.context || "");
+
+      const cached = await getCachedAnswer(data.prompt, sourceFingerprint, wikiKnowledge.version);
       const stored = curated ?? cached;
       if (stored) {
         const formatted = cleanAiAnswer(data.prompt, stored);
@@ -461,19 +539,33 @@ export const askGemini = createServerFn({ method: "POST" })
         return { text: formatted, error: null };
       }
     } else {
+      // Contextual follow-ups intentionally bypass generic question caches so a
+      // standalone cached answer is never returned for a question like "what about it?".
       wikiKnowledge = await wikiKnowledgePromise;
     }
 
-    const needsSearch = needsWebSearch(data.prompt, Boolean(localDataContext), Boolean(wikiKnowledge.context));
-    const systemPrompt = buildAiSystemPrompt(data.prompt, localDataContext, wikiKnowledge.context || "");
-    const dedupeKey = !hasHistory && !needsSearch
-      ? `${wikiKnowledge.version}:${normalizeRecentKey(data.prompt)}:${systemPrompt.length}`
+    const needsSearch = needsWebSearch(
+      data.prompt,
+      Boolean(localDataContext),
+      Boolean(wikiKnowledge.context),
+    );
+    const systemPrompt = buildAiSystemPrompt(
+      data.prompt,
+      localDataContext,
+      wikiKnowledge.context || "",
+    );
+
+    // Standalone prompts do not inherit irrelevant previous chat turns. Contextual
+    // follow-ups do, and are never written to the shared standalone answer cache.
+    const effectiveHistory = contextual ? data.history : [];
+    const dedupeKey = reusableQuestion && !needsSearch
+      ? `${sourceFingerprint}:${normalizeRecentKey(data.prompt)}:${hashText(systemPrompt)}`
       : null;
 
     let content = "";
     try {
       content = await generateAiContentShared(dedupeKey, () =>
-        generateAiContent(systemPrompt, data.prompt, data.history, needsSearch),
+        generateAiContent(systemPrompt, data.prompt, effectiveHistory, needsSearch),
       );
     } catch (error) {
       const { GatewayError } = await import("@lovable.dev/ai-gateway");
@@ -493,9 +585,10 @@ export const askGemini = createServerFn({ method: "POST" })
       return { text: null, error: "Sammy couldn't form a clear answer. Please rephrase the question and try again." };
     }
 
-    // Never turn uncertain model guesses or a user's conversation into shared facts.
-    if (!hasHistory && !/^(unknown|none)$/i.test(final)) {
-      await saveCachedAnswer(data.prompt, final, wikiKnowledge.version);
+    // Cached AI answers are a short-lived performance layer, not verified facts.
+    // Local answers and verified sammy_knowledge rows are always checked first.
+    if (reusableQuestion && !needsSearch && !/^(unknown|none)$/i.test(final)) {
+      await saveCachedAnswer(data.prompt, final, sourceFingerprint);
     }
     return { text: final, error: null };
   });
