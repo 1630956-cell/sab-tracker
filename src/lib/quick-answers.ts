@@ -464,7 +464,7 @@ const DROP_TABLES: DropTable[] = Object.entries(
   key,
   label: humanizeBlockKey(key),
   drops: Array.isArray(raw)
-    ? raw.filter((item): item is DropRecord => isRecord(item) && typeof item.name === "string")
+    ? raw.filter((item): item is DropRecord => isRecord(item) && typeof item["name"] === "string")
     : [],
 }));
 
