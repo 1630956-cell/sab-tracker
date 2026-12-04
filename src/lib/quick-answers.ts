@@ -17,6 +17,7 @@ function normalize(value: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/'s\b/g, "")
     .replace(/\bmutaion\b/g, "mutation")
     .replace(/\bmutaton\b/g, "mutation")
     .replace(/\bbrainrot(s)?\b/g, "brainrot$1")
@@ -27,6 +28,9 @@ function normalize(value: string): string {
     .replace(/\bmeolw\b/g, "meowl")
     .replace(/\bdiamnod\b/g, "diamond")
     .replace(/\bgoldd\b/g, "gold")
+    .replace(/\bkitsunes\b/g, "kitsune")
+    .replace(/\bmeowls\b/g, "meowl")
+    .replace(/\bsammys\b/g, "sammy")
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");
@@ -108,9 +112,10 @@ function findAllUnits(question: string, units: Unit[]): Unit[] {
   const exact = matches.filter((match) => match.exact).map((match) => match.unit);
   const fuzzy = matches.filter((match) => !match.exact).sort((a, b) => b.score - a.score);
   const selected = [...exact];
-  if (!exact.length && fuzzy.length) {
-    const best = fuzzy[0]!;
-    if (!fuzzy[1] || best.score - fuzzy[1].score >= 0.08) selected.push(best.unit);
+  for (const match of fuzzy) {
+    if (match.score >= 0.84 && !selected.some((u) => u[0] === match.unit[0])) {
+      selected.push(match.unit);
+    }
   }
   return [...new Map(selected.map((unit) => [unit[0], unit])).values()];
 }
@@ -376,24 +381,31 @@ const RULES: Rule[] = [
 ];
 
 export function shouldDelegateToAi(question: string): boolean {
-  if (getSammyPersonalFactsAnswer(question)) return false;
   const q = normalize(question);
   if (!q || NEEDS_WEB.test(q)) return false;
-  if (/\b(riddle|riddles|puzzle|puzzles|decode|decipher|brain teaser)\b/i.test(q)) return true;
-  if (hasSpecificSource(q) && RANKING_WORDS.test(q) && !secretLuckyBlockAnswer(q)) return true;
+
   const intentPatterns = [
     /\bmy name\b|\bwho am i\b|\busername\b|\bhandle\b/,
     /\bactive codes?\b|\bany codes?\b|\bgame codes?\b/,
     /\b(best|strongest|highest|top)\b.*\b(og|secret)\b|\b(og|secret)\b.*\b(best|strongest|highest|top)\b/i,
-    /\b(income|earn|earning|per second|rarity|exists?|existence|how many|count|quantity|stock)\b/i,
+    /\b(income|earn|earning|per second|rarity|exists?|existence|how many|count|quantity|stock|money|cash)\b/i,
     /\b(cat|cats|pet)\b/,
     /\b(favorite|favourite|fav)\b/,
     /\b(owner|creator|founder|developer)\b/,
     /\b(favorite|favourite|fav)\b.*\b(taco|food|meal)\b/,
+    /\breskin\b/,
   ];
+
+  // Compound / multi-question queries must always reach the AI
   if (intentPatterns.filter((pattern) => pattern.test(q)).length >= 2) return true;
-  if (quickAnswer(question) !== null) return false;
   if (findAllUnits(question, UNITS).length > 1) return true;
+  if (/\b(riddle|riddles|puzzle|puzzles|decode|decipher|brain teaser)\b/i.test(q)) return true;
+  if (hasSpecificSource(q) && RANKING_WORDS.test(q) && !secretLuckyBlockAnswer(q)) return true;
+
+  // Single Sammy fact lookups stay instant
+  if (getSammyPersonalFactsAnswer(question)) return false;
+  if (quickAnswer(question) !== null) return false;
+
   const hasMutation = findRequestedMutation(q) !== null;
   const hasUnit = findAllUnits(question, UNITS).length > 0;
   const hasNumberClue = /\b(?:and|plus|then)\s+\d+\b/.test(q);
