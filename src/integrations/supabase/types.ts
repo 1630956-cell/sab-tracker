@@ -36,6 +36,34 @@ export type Database = {
         }
         Relationships: []
       }
+      sab_wiki_pages: {
+        Row: {
+          content: string
+          revision_id: number
+          synced_at: string
+          title: string
+          url: string
+          wiki_timestamp: string
+        }
+        ComputedFields: never
+        Insert: {
+          content: string
+          revision_id: number
+          synced_at?: string
+          title: string
+          url: string
+          wiki_timestamp: string
+        }
+        Update: {
+          content?: string
+          revision_id?: number
+          synced_at?: string
+          title?: string
+          url?: string
+          wiki_timestamp?: string
+        }
+        Relationships: []
+      }
       sammy_knowledge: {
         Row: {
           answer: string

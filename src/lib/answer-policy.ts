@@ -19,6 +19,11 @@ export function canUseSharedAnswerStores(hasHistory: boolean, needsFreshInfo: bo
   return !hasHistory && !needsFreshInfo;
 }
 
+/** Local or cached wiki evidence avoids a slow web search; genuinely live requests still search. */
+export function needsWebSearch(prompt: string, hasLocalData: boolean, hasWikiData: boolean): boolean {
+  return isTimeSensitiveQuestion(prompt) || (!hasLocalData && !hasWikiData);
+}
+
 /** Reject empty, echoed, or reflection-style model output before it is shown. */
 export function isUsableAiAnswer(prompt: string, answer: string): boolean {
   const clean = answer.trim();

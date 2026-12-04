@@ -514,7 +514,7 @@ export const CONTAINER_DROPS: LegacyContainerDrops = {
   ...generatedContainerDrops,
   summerLuckyBlock: legacySummerDrops,
   // The original database used the plural key; retain it as required.
-  losLuckyBlocks: generatedContainerDrops.losLuckyBlocks ?? [],
+  losLuckyBlocks: generatedContainerDrops["losLuckyBlocks"] ?? [],
 } as LegacyContainerDrops;
 
 /** Probability that at least one success occurs in N independent openings. Returns percent. */
@@ -1202,12 +1202,17 @@ export const SAB_TRAIT_INDEX: SABTraitRecord[] = DB.traits.flatMap((group) => {
   return splitTraitNames(group.note).map((name) => {
     const specialPostCalculation = /^sleepy$/i.test(name);
     const communityReported = /^(key|sari sponge)$/i.test(name);
+    const note = communityReported
+      ? "Multiplier appears in a third-party tracker; the relevant update log does not publish the exact factor."
+      : specialPostCalculation
+        ? "Separate 0.5× display modifier applied after the normal trait/mutation total."
+        : undefined;
     return {
       name,
-      multiplier: communityReported && !specialPostCalculation ? multiplier : multiplier,
+      ...(multiplier == null ? {} : { multiplier }),
       confidence: isUnknown ? "unknown" as const : communityReported ? "community-reported" as const : "medium" as const,
       specialPostCalculation,
-      note: communityReported ? "Multiplier appears in a third-party tracker; the relevant update log does not publish the exact factor." : specialPostCalculation ? "Separate 0.5× display modifier applied after the normal trait/mutation total." : undefined,
+      ...(note ? { note } : {}),
     };
   });
 }).filter((item, index, all) => all.findIndex((candidate) => sabNormalize(candidate.name) === sabNormalize(item.name)) === index);
@@ -1326,14 +1331,15 @@ function sabLevenshtein(a: string, b: string): number {
   if (!b.length) return a.length;
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
   for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
+    const current = Array<number>(b.length + 1);
+    current[0] = i;
     for (let j = 1; j <= b.length; j += 1) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost);
+      current[j] = Math.min(current[j - 1]! + 1, previous[j]! + 1, previous[j - 1]! + cost);
     }
     previous = current;
   }
-  return previous[b.length];
+  return previous[b.length]!;
 }
 
 function sabSimilarity(a: string, b: string): number {
@@ -1495,7 +1501,7 @@ export function buildSABBrainrotIndex(): SABBrainrotEntry[] {
   // Source disagreements always override a single parsed number: keep candidates and withhold a false precision.
   for (const conflict of DB.incomeConflicts) {
     const entry = get(conflict.name);
-    entry.incomePerSecond = undefined;
+    delete entry.incomePerSecond;
     entry.incomeCandidates = [...conflict.candidates];
     entry.incomeLabel = `Disputed: ${conflict.candidates.map(sabFormatIncome).join(" vs ")}`;
     entry.confidence = "conflicted";
@@ -1638,7 +1644,7 @@ export function findLuckyBlockRoutes(brainrotName: string): {
       block: block.name,
       chancePct: drop.chancePct ?? drop.reportedChancePct ?? null,
       chanceType: drop.chancePct != null ? "listed" as const : drop.reportedChancePct != null ? "community-reported" as const : "unpublished" as const,
-      incomePerSecond: drop.incomePerSecond,
+      ...(drop.incomePerSecond == null ? {} : { incomePerSecond: drop.incomePerSecond }),
       notes: [block.dataStatus !== "documented" ? `Block data status: ${block.dataStatus}.` : "", drop.note ?? ""].filter(Boolean),
     }];
   });
@@ -1686,8 +1692,8 @@ export function solveSABRecipe(targetName: string): {
         ingredients: bro.recipeAlternatives?.length ? `${bro.recipe} OR ${bro.recipeAlternatives.join(" OR ")}` : bro.recipe,
         result: bro.name,
         income: bro.income,
-        fee: bro.cashFee,
-        time: bro.craftTime,
+        ...(bro.cashFee ? { fee: bro.cashFee } : {}),
+        ...(bro.craftTime ? { time: bro.craftTime } : {}),
         confidence: bro.recipeConfidence === "conflicted" ? "conflicted" : "medium",
       });
     }
@@ -1699,7 +1705,7 @@ export function solveSABRecipe(targetName: string): {
   }
   for (const ritual of DB.rituals as { name: string; result: string; recipe: string; income?: string; fee?: string; update: number }[]) {
     if (sabSimilarity(target, ritual.result) >= 0.80) {
-      recipes.push({ machine: ritual.name, ingredients: ritual.recipe, result: ritual.result, income: ritual.income, fee: ritual.fee, confidence: ritual.income?.toLowerCase().includes("disputed") ? "conflicted" : "medium" });
+      recipes.push({ machine: ritual.name, ingredients: ritual.recipe, result: ritual.result, ...(ritual.income ? { income: ritual.income } : {}), ...(ritual.fee ? { fee: ritual.fee } : {}), confidence: ritual.income?.toLowerCase().includes("disputed") ? "conflicted" : "medium" });
     }
   }
   return { target, recipes };
@@ -1844,7 +1850,7 @@ export function runSABTool(name: SABToolName, args: Record<string, unknown> = {}
     case "search_knowledge":
       return searchSABKnowledge(textArg("query"), numberArg("limit") ?? 10);
     case "analyze_drop":
-      return analyzeSABDrop(textArg("block"), textArg("brainrot"), Array.isArray(args.openings) ? args.openings.filter((value): value is number => typeof value === "number") : [10, 50, 100, 500, 1000]);
+      return analyzeSABDrop(textArg("block"), textArg("brainrot"), Array.isArray(args["openings"]) ? args["openings"].filter((value): value is number => typeof value === "number") : [10, 50, 100, 500, 1000]);
     case "find_drop_routes":
       return findLuckyBlockRoutes(textArg("brainrot"));
     case "solve_recipe":
@@ -1855,9 +1861,9 @@ export function runSABTool(name: SABToolName, args: Record<string, unknown> = {}
       return calculateSABIncome({
         baseIncome,
         mutationMultiplier: numberArg("mutationMultiplier") ?? 1,
-        traitMultipliers: Array.isArray(args.traitMultipliers) ? args.traitMultipliers.filter((value): value is number => typeof value === "number") : [],
-        stacking: args.stacking === "compound" ? "compound" : "additive",
-        sleepy: args.sleepy === true,
+        traitMultipliers: Array.isArray(args["traitMultipliers"]) ? args["traitMultipliers"].filter((value): value is number => typeof value === "number") : [],
+        stacking: args["stacking"] === "compound" ? "compound" : "additive",
+        sleepy: args["sleepy"] === true,
         rebirthMultiplier: numberArg("rebirthMultiplier") ?? 1,
       });
     }
@@ -1886,8 +1892,8 @@ export function compareSABBlocks(blockAId: string, blockBId: string): {
   if (!left || !right) throw new Error("Unknown Lucky Block in comparison.");
   const toView = (block: LuckyBlockRecord) => ({
     name: block.name,
-    cashPrice: block.priceCash == null ? undefined : sabFormatCash(block.priceCash),
-    robuxPrice: block.priceRobux,
+    ...(block.priceCash == null ? {} : { cashPrice: sabFormatCash(block.priceCash) }),
+    ...(block.priceRobux == null ? {} : { robuxPrice: block.priceRobux }),
     listedOddsStatus: validateLuckyBlockOdds(block).status,
     drops: block.drops.length,
     expectedIncome: expectedIncomePerOpen(block) == null ? null : sabFormatIncome(expectedIncomePerOpen(block) as number),
@@ -1931,7 +1937,7 @@ function findMentionedBrainrot(question: string): SABBrainrotEntry | undefined {
   const direct = [...BRAINROT_INDEX].sort((a, b) => b.name.length - a.name.length).find((entry) => normalized.includes(sabNormalize(entry.name)));
   if (direct) return direct;
   const candidates = BRAINROT_INDEX.map((entry) => ({ entry, score: sabSimilarity(question, entry.name) })).sort((a, b) => b.score - a.score);
-  return candidates[0]?.score >= 0.82 ? candidates[0].entry : undefined;
+  return candidates[0] && candidates[0].score >= 0.82 ? candidates[0].entry : undefined;
 }
 
 /** List Bros Machine output recipes. Conflicting recipe reports remain visible. */
@@ -1940,8 +1946,8 @@ export function listBrosRecipes(): { name: string; recipe: string; income: strin
     name: recipe.name,
     recipe: recipe.recipe,
     income: recipe.income,
-    recipeAlternatives: recipe.recipeAlternatives,
-    recipeConfidence: recipe.recipeConfidence,
+    ...(recipe.recipeAlternatives ? { recipeAlternatives: recipe.recipeAlternatives } : {}),
+    ...(recipe.recipeConfidence ? { recipeConfidence: recipe.recipeConfidence } : {}),
   }));
 }
 
@@ -1961,7 +1967,7 @@ export function findBrosRecipesUsing(ingredientName: string): { name: string; re
       recipe: matchingVariants.join(" OR "),
       income: item.income,
       confidence: item.recipeConfidence === "conflicted" ? "conflicted" : "medium",
-      note: item.recipeConfidence === "conflicted" ? "Sources disagree on this recipe. Verify the live in-game machine before spending or consuming ingredients." : undefined,
+      ...(item.recipeConfidence === "conflicted" ? { note: "Sources disagree on this recipe. Verify the live in-game machine before spending or consuming ingredients." } : {}),
     }];
   });
   const otherMachineMatches = DB.machineRecipes.filter((item) => item.recipe.split(/\s*\+\s*/).some((ingredient) =>
@@ -2075,7 +2081,7 @@ export function askSABLocal(question: string): SABAnswer {
   } else if (intent === "compare_blocks") {
     const named = LUCKY_BLOCKS.filter((candidate) => sabNormalize(question).includes(sabNormalize(candidate.name)));
     if (named.length >= 2) {
-      const comparison = compareSABBlocks(named[0].id, named[1].id);
+      const comparison = compareSABBlocks(named[0]!.id, named[1]!.id);
       text = `${comparison.left.name}: ${comparison.left.cashPrice ?? "no cash price recorded"}, ${comparison.left.drops} drops, odds ${comparison.left.listedOddsStatus}. ${comparison.right.name}: ${comparison.right.cashPrice ?? "no cash price recorded"}, ${comparison.right.drops} drops, odds ${comparison.right.listedOddsStatus}.`;
       warnings.push(...comparison.caution);
       confidence = "medium";
@@ -2140,7 +2146,7 @@ export function askSABLocal(question: string): SABAnswer {
   } else if (intent === "compare_brainrots") {
     const mentioned = BRAINROT_INDEX.filter((entry) => sabNormalize(question).includes(sabNormalize(entry.name))).sort((a, b) => b.name.length - a.name.length);
     if (mentioned.length >= 2) {
-      const comparison = compareBrainrotIncome(mentioned[0].name, mentioned[1].name);
+      const comparison = compareBrainrotIncome(mentioned[0]!.name, mentioned[1]!.name);
       text = comparison.note;
       confidence = comparison.differencePerSecond == null ? "unknown" : "medium";
       if (comparison.differencePerSecond != null) warnings.push("Base income does not determine trade value, demand or rarity-adjusted worth.");
@@ -2169,8 +2175,8 @@ export function askSABLocal(question: string): SABAnswer {
     suggestedQuestions.push("Compare these Brainrots by base income.", "Show the rarity and obtainment route for this Brainrot.");
   } else if (matches.length) {
     text = `Best matches in the SAB database: ${matches.slice(0, 5).map((match) => `${match.title} — ${match.summary}`).join("\n")}`;
-    confidence = matches[0].confidence;
-    if (matches[0].score < 0.65) warnings.push("These are fuzzy matches, not exact name matches.");
+    confidence = matches[0]!.confidence;
+    if (matches[0]!.score < 0.65) warnings.push("These are fuzzy matches, not exact name matches.");
     suggestedQuestions.push("Ask for the exact drop chance.", "Find its recipe or obtainment route.");
   }
 
@@ -2420,8 +2426,8 @@ export function optimizeSABCollection(targetNames: string[], targetProbabilityPc
       matchedTargets: matched.map((drop) => drop.name),
       singleOpenChancePct,
       openingsNeeded,
-      cashBudget: block.priceCash == null ? undefined : sabFormatCash(block.priceCash * openingsNeeded),
-      robuxBudget: block.priceRobux == null ? undefined : block.priceRobux * openingsNeeded,
+      ...(block.priceCash == null ? {} : { cashBudget: sabFormatCash(block.priceCash * openingsNeeded) }),
+      ...(block.priceRobux == null ? {} : { robuxBudget: block.priceRobux * openingsNeeded }),
       confidence: matched.some((drop) => drop.chancePct == null) || block.dataStatus === "conflicted" ? "conflicted" as const : "medium" as const,
       warnings,
     }];
@@ -2477,7 +2483,7 @@ export function runSABSelfTest(): {
   check("Egg Lucky Block's 98% total is not normalized", Boolean(egg && validateLuckyBlockOdds(egg).sumPct === 98), `sum=${egg ? validateLuckyBlockOdds(egg).sumPct : "missing"}`);
   check("Kitsune base income matches Update 76 ($240M/s)", Boolean(kitsune && kitsune.incomePerSecond === 240_000_000), kitsune?.incomeLabel ?? "Kitsune missing");
   check("Legacy DB fields remain available", Boolean(DB.secretLuckyBlock.length && DB.newest.length && DB.codes.length && DB.records.length), "secretLuckyBlock/newest/codes/records");
-  check("Legacy Summer Lucky Block keeps its own five-row pool", Boolean(CONTAINER_DROPS.summerLuckyBlock?.length === 5 && CONTAINER_DROPS.summerLuckyBlock[0].name === "La Summer Grande"), `${CONTAINER_DROPS.summerLuckyBlock?.length ?? 0} legacy Summer drops`);
+  check("Legacy Summer Lucky Block keeps its own five-row pool", Boolean(CONTAINER_DROPS.summerLuckyBlock?.length === 5 && CONTAINER_DROPS.summerLuckyBlock[0]?.name === "La Summer Grande"), `${CONTAINER_DROPS.summerLuckyBlock?.length ?? 0} legacy Summer drops`);
   check("Legacy timeline month field remains available", Boolean(DB.timeline.length && DB.timeline.every((item) => /^20\d{2}-\d{2}$/.test(item.month))), "timeline.month present");
   check("All four original ritual records remain available", ["Keyman Ritual", "Money Money Puggy Ritual", "1x1x1x1 Ritual", "Ay Mi Gatito Ritual"].every((name) => DB.rituals.some((item) => item.name === name)), `${DB.rituals.length} ritual records`);
   check("Ball Bros keeps the archived Update 76 machine recipe as one cited variant", Boolean(DB.bros.find((item) => item.name === "Ball Bros")?.recipe.includes("Futbolini Skatini + Tenini Ballini")), DB.bros.find((item) => item.name === "Ball Bros")?.recipe ?? "missing");
@@ -2521,7 +2527,7 @@ export function getBrainrot(name: string): SABBrainrotEntry | undefined {
   if (exact) return exact;
   const ranked = BRAINROT_INDEX.map((entry) => ({ entry, score: Math.max(sabSimilarity(cleaned, entry.name), ...entry.aliases.map((alias) => sabSimilarity(cleaned, alias))) }))
     .sort((a, b) => b.score - a.score);
-  return ranked[0]?.score >= 0.76 ? ranked[0].entry : undefined;
+  return ranked[0] && ranked[0].score >= 0.76 ? ranked[0].entry : undefined;
 }
 
 export interface BrainrotSearchOptions {
@@ -2602,7 +2608,7 @@ export function compareBrainrotIncome(firstName: string, secondName: string): {
   const first = getBrainrot(firstName);
   const second = getBrainrot(secondName);
   if (!first || !second || first.incomePerSecond == null || second.incomePerSecond == null) {
-    return { first, second, note: "Both Brainrots need a recorded base income before a numerical comparison can be made." };
+    return { ...(first ? { first } : {}), ...(second ? { second } : {}), note: "Both Brainrots need a recorded base income before a numerical comparison can be made." };
   }
   const differencePerSecond = Math.abs(first.incomePerSecond - second.incomePerSecond);
   const higherIncome = first.incomePerSecond === second.incomePerSecond ? "Tie" : first.incomePerSecond > second.incomePerSecond ? first.name : second.name;

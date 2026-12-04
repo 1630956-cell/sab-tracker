@@ -424,7 +424,9 @@ export function quickAnswer(question: string): string | null {
 
   // Bros recipes
   const bro = DB.bros.find((b) => q.includes(normalize(b.name)));
-  if (bro && (asksRecipe || asksObtain)) {
+  if (bro && asksRecipe) {
+    answers.push(bro.recipe);
+  } else if (bro && asksObtain) {
     answers.push(`${bro.name}: ${bro.recipe} (Bros Machine).`);
   }
 

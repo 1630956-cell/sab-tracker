@@ -10,33 +10,44 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiPublicJobsSyncSabWikiRouteImport } from './routes/api/public/jobs/sync-sab-wiki'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicJobsSyncSabWikiRoute =
+  ApiPublicJobsSyncSabWikiRouteImport.update({
+    id: '/api/public/jobs/sync-sab-wiki',
+    path: '/api/public/jobs/sync-sab-wiki',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/public/jobs/sync-sab-wiki': typeof ApiPublicJobsSyncSabWikiRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/public/jobs/sync-sab-wiki': typeof ApiPublicJobsSyncSabWikiRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/public/jobs/sync-sab-wiki': typeof ApiPublicJobsSyncSabWikiRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/api/public/jobs/sync-sab-wiki'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/api/public/jobs/sync-sab-wiki'
+  id: '__root__' | '/' | '/api/public/jobs/sync-sab-wiki'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiPublicJobsSyncSabWikiRoute: typeof ApiPublicJobsSyncSabWikiRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +59,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/jobs/sync-sab-wiki': {
+      id: '/api/public/jobs/sync-sab-wiki'
+      path: '/api/public/jobs/sync-sab-wiki'
+      fullPath: '/api/public/jobs/sync-sab-wiki'
+      preLoaderRoute: typeof ApiPublicJobsSyncSabWikiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiPublicJobsSyncSabWikiRoute: ApiPublicJobsSyncSabWikiRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

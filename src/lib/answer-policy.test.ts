@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerRetentionMs, canUseSharedAnswerStores, isUsableAiAnswer, needsFreshInformation } from "./answer-policy";
+import { answerRetentionMs, canUseSharedAnswerStores, isUsableAiAnswer, needsFreshInformation, needsWebSearch } from "./answer-policy";
 
 describe("answer storage policy", () => {
   it("keeps stable answers reusable beyond 24 hours", () => {
@@ -26,6 +26,18 @@ describe("answer storage policy", () => {
   it("recognizes current and live information requests", () => {
     expect(needsFreshInformation("What are the latest active codes today?")).toBe(true);
     expect(needsFreshInformation("How much does Meowl make?")).toBe(false);
+  });
+
+  it("uses cached wiki evidence instead of web search for stable questions", () => {
+    expect(needsWebSearch("How do I craft Bird Bros?", false, true)).toBe(false);
+  });
+
+  it("searches when neither local data nor wiki evidence answers the question", () => {
+    expect(needsWebSearch("What does this newly announced unit look like?", false, false)).toBe(true);
+  });
+
+  it("still searches live requests even when cached evidence exists", () => {
+    expect(needsWebSearch("What is the latest update today?", true, true)).toBe(true);
   });
 });
 

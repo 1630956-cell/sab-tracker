@@ -78,7 +78,7 @@ describe("quickAnswer", () => {
     expect(quickAnswer("What is Spyder Elephant's rarity?")).toBe("OG");
   });
   it("Timmy Bros needs Grim Cheese + Tim Cheese", () => {
-    expect(quickAnswer("How do I make Timmy Bros?")).toBe("Grim Cheese + Tim Cheese");
+    expect(quickAnswer("How do I make Timmy Bros?")).toBe("Tim Cheese + Grim Cheese");
   });
 
   it("understands common misspellings of Brainrot and mutation names", () => {

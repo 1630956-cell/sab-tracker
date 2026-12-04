@@ -28,7 +28,7 @@ const SECTIONS: Section[] = [
   { id: "upcoming", title: "Coming up", rows: DB.upcoming.map((u) => ({ a: u.when, b: u.event, tag: u.status })) },
   { id: "sammy", title: "Sammy — everything known", rows: DB.sammy.map((s) => ({ a: s.label, b: s.value })) },
   { id: "obtain", title: "Every way to get a Brainrot", rows: DB.obtain.map((o) => ({ a: o.method, b: o.how })) },
-  { id: "timeline", title: "Event & update timeline (by month)", rows: DB.timeline.map((t) => ({ a: monthLabel(t.month), b: t.event, ...(t.update ? { tag: `#${t.update}` } : {}) })) },
+  { id: "timeline", title: "Event & update timeline (by month)", rows: DB.timeline.map((t) => ({ a: monthLabel(t.month), b: t.event, ...((() => { const update = t.event.match(/\bUpdate\s+(\d+(?:\.\d+)?)/i)?.[1]; return update ? { tag: `#${update}` } : {}; })()) })) },
   { id: "bros", title: "Bros Machine recipes", rows: DB.bros.map((b) => ({ a: b.name, b: `${b.recipe} · ${b.income}`, ...(b.income.startsWith("New") ? { tag: "new" } : {}) })) },
   { id: "rarities", title: "Rarities", rows: DB.rarities.map((r) => ({ a: r.name, b: r.note })) },
   { id: "mutations", title: "Mutations", rows: DB.mutations.map((m) => ({ a: m.name, b: m.note })) },
