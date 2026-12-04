@@ -683,6 +683,20 @@ function answerAppearanceQuestion(question: string): string | null {
   return visual ? `${unit[0]}: ${visual}` : null;
 }
 
+// The app persona is Sammy. The supplied AI context reports a 2002 birth year;
+// the day is listed as Feb 24 in one source and Feb 25 in another. That one-day
+// disagreement does not affect the age on ordinary dates, including Dec 4, 2026.
+function getSammyAgeToken(now = new Date()): string {
+  const birthYear = 2002;
+  const reportedBirthMonthIndex = 1; // February (zero-based)
+  const reportedBirthDay = 24; // another source reports Feb 25
+  let age = now.getFullYear() - birthYear;
+  const birthdayNotReached = now.getMonth() < reportedBirthMonthIndex
+    || (now.getMonth() === reportedBirthMonthIndex && now.getDate() < reportedBirthDay);
+  if (birthdayNotReached) age -= 1;
+  return String(age);
+}
+
 function extractConcatenatedFacts(question: string): string | null {
   const q = normalize(question)
     .replace(/\bfav kid of tacos?\b/g, "fav kind of tacos")
@@ -690,6 +704,9 @@ function extractConcatenatedFacts(question: string): string | null {
   const facts: { index: number; value: string }[] = [];
   const patterns: { regex: RegExp; value: string }[] = [
     { regex: /\b(?:my name|who am i|what is my name|what s my name)\b/g, value: "sammy" },
+    // Include age as its own segment. Previously it was silently skipped, turning
+    // "my name, age and favourite Brainrot" into the incomplete "sammymeowl".
+    { regex: /\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/g, value: getSammyAgeToken() },
     { regex: /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b/g, value: "carneasada" },
     { regex: /\b(?:fav|favorite|favourite)\s+(?:brainrot|unit)\b/g, value: "meowl" },
     { regex: /\b(?:fav|favorite|favourite)\s+mutation\b/g, value: "yinyang" },
@@ -721,6 +738,7 @@ export function isAppearanceQuestionForAi(question: string): boolean {
 
 const RULES: Rule[] = [
   { test: /\b(?:my name|who am i|what is my name|what s my name)\b/i, answer: () => "Sammy" },
+  { test: /\b(?:my age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/i, answer: () => `${getSammyAgeToken()} (calculated from Sammy's reported 2002 birth year; the exact birthday day differs between sources)` },
   { test: /\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b.*\bog\b|\bog\b.*\b(best|strongest|highest|top)\b.*\b(obtainable|obtain|available)\b/i, answer: bestObtainableOGAnswer },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+(?:brainrot|unit)\b|\bmy (?:favorite|favourite|fav)\s+(?:brainrot|unit)\b/i, answer: () => "Meowl" },
   { test: /\b(?:what is|what's|tell me)\b.*\b(?:my )?(?:favorite|favourite|fav)\s+mutation\b|\bmy (?:favorite|favourite|fav)\s+mutation\b/i, answer: () => "Yin Yang" },
