@@ -46,6 +46,8 @@ function normalize(value: string): string {
     .replace(/\bmutaion\b/g, "mutation")
     .replace(/\bmutaton\b/g, "mutation")
     .replace(/\bbrainrot(s)?\b/g, "brainrot$1")
+    .replace(/\bbrainrto(s?)\b/g, "brainrot$1")
+    .replace(/\bbrianrot(s?)\b/g, "brainrot$1")
     .replace(/\bmutatoin\b/g, "mutation")
     .replace(/\bmutaiton\b/g, "mutation")
     .replace(/\bmutatons\b/g, "mutations")
@@ -742,17 +744,46 @@ function getHighestIncomeBrainrotToken(): string | null {
   return unit ? toAnswerToken(unit[0]) : null;
 }
 
+/**
+ * Accept natural variants such as "highest making brainrot", "top money earner",
+ * "most profitable unit", and "brainrot that makes the most cash".
+ */
 function asksHighestIncomeBrainrot(q: string): boolean {
-  return /\b(?:highest|top|best|richest)\s+(?:(?:money|cash)\s+(?:making|maker)|(?:money|cash)\s+earning|earning|income|earner)\s+(?:brainrots?|units?|earners?)\b/.test(q)
-    || /\b(?:brainrot|unit)\s+(?:that\s+)?(?:makes?|earns?|generates?)\s+(?:the\s+)?(?:most|highest)\s+(?:money|cash|income)\b/.test(q)
-    || /\b(?:what|which)\s+(?:is\s+)?(?:the\s+)?(?:highest|top|best)\s+(?:earning|income|money\s+making)\s+(?:brainrot|unit)\b/.test(q)
+  return /\b(?:highest|top|best|richest|most profitable)\b.{0,45}\b(?:money|cash|income|earning|earnings|making|maker|earner|profit|per second|\/s)\b.{0,35}\b(?:brainrots?|units?|earners?)\b/.test(q)
+    || /\b(?:brainrots?|units?)\b.{0,45}\b(?:makes?|earns?|generates?|produces?)\b.{0,25}\b(?:most|highest)\b.{0,20}\b(?:money|cash|income)\b/.test(q)
+    || /\b(?:highest|top|best|richest)\s+(?:money\s+)?(?:making|earning)\s+(?:brainrots?|units?)\b/.test(q)
     || /\b(?:highest|top|best)\s+money\s+maker\b/.test(q);
+}
+
+/** "Worst" is explicitly defined as the lowest positive, published BASE income. */
+function getLowestIncomeUnits(): Unit[] {
+  const candidates = UNITS.filter((unit) => Number.isFinite(unit[3]) && unit[3] > 0);
+  if (!candidates.length) return [];
+  const lowest = Math.min(...candidates.map((unit) => unit[3]));
+  return candidates.filter((unit) => unit[3] === lowest);
+}
+
+function getLowestIncomeBrainrotToken(): string | null {
+  const units = getLowestIncomeUnits();
+  return units.length ? units.map((unit) => toAnswerToken(unit[0])).join("") : null;
+}
+
+function asksLowestIncomeBrainrot(q: string): boolean {
+  return /\b(?:worst|weakest|poorest|lowest|least profitable|least earning)\b.{0,40}\b(?:brainrots?|units?|earners?)\b/.test(q)
+    || /\b(?:brainrots?|units?)\b.{0,40}\b(?:worst|weakest|poorest|lowest earning|lowest income)\b/.test(q);
 }
 
 function answerHighestIncomeBrainrot(question: string): string | null {
   if (!asksHighestIncomeBrainrot(normalize(question))) return null;
   const unit = getHighestIncomeUnit();
   return unit ? `${unit[0]} — ${unit[2]} base income.` : null;
+}
+
+function answerLowestIncomeBrainrot(question: string): string | null {
+  if (!asksLowestIncomeBrainrot(normalize(question))) return null;
+  const units = getLowestIncomeUnits();
+  if (!units.length) return null;
+  return `Lowest published base-income Brainrot${units.length > 1 ? "s" : ""}: ${units.map((unit) => `${unit[0]} (${unit[2]})`).join(", ")}. This defines "worst" by lowest recorded base income, not subjective value.`;
 }
 
 type AnswerSlot = { index: number; end: number; kind: string; value: string };
@@ -818,8 +849,9 @@ function extractConcatenatedFacts(question: string): string | null {
   addPattern("creator", /\b(?:who created|who made|creator of|game creator|game owner)\b/, () => "sammy");
   addPattern("studio", /\b(?:which|what)\s+(?:studio|company)\b|\b(?:studio|company)\s+(?:name|is)\b/, () => "dobigstudios");
 
-  const highestIncomePattern = /\b(?:highest|top|best|richest)\s+(?:(?:money|cash)\s+(?:making|maker)|(?:money|cash)\s+earning|earning|income|earner)\s+(?:brainrots?|units?|earners?)\b|\b(?:highest|top|best)\s+money\s+maker\b|\b(?:brainrot|unit)\s+(?:that\s+)?(?:makes?|earns?|generates?)\s+(?:the\s+)?(?:most|highest)\s+(?:money|cash|income)\b/;
+  const highestIncomePattern = /\b(?:highest|top|best|richest|most profitable)\b.{0,45}\b(?:money|cash|income|earning|earnings|making|maker|earner|profit|per second|\/s)\b.{0,35}\b(?:brainrots?|units?|earners?)\b|\b(?:brainrots?|units?)\b.{0,45}\b(?:makes?|earns?|generates?|produces?)\b.{0,25}\b(?:most|highest)\b.{0,20}\b(?:money|cash|income)\b|\b(?:highest|top|best|richest)\s+(?:money\s+)?(?:making|earning)\s+(?:brainrots?|units?)\b|\b(?:highest|top|best)\s+money\s+maker\b/;
   addPattern("highest-income", highestIncomePattern, () => getHighestIncomeBrainrotToken());
+  addPattern("lowest-income", /\b(?:worst|weakest|poorest|lowest|least profitable|least earning)\b.{0,40}\b(?:brainrots?|units?|earners?)\b|\b(?:brainrots?|units?)\b.{0,40}\b(?:worst|weakest|poorest|lowest earning|lowest income)\b/, () => getLowestIncomeBrainrotToken());
   addPattern("rarest", /\b(?:rarest|least common|fewest existing)\s+(?:brainrots?|units?)\b/, () => getRarestIncomeToken());
   addPattern("top-list", /\btop\s+\d{1,2}\s+(?:richest\s+)?(?:brainrots?|units?)\b/, () => getTopUnitToken(q));
 
@@ -916,6 +948,8 @@ function extractConcatenatedFacts(question: string): string | null {
   const kinds = new Set(deduped.map((slot) => slot.kind));
   const unresolved =
     (isAppearanceQuestion(question) && !kinds.has("appearance") && !kinds.has("unit-fields")) ||
+    (asksHighestIncomeBrainrot(q) && !kinds.has("highest-income")) ||
+    (asksLowestIncomeBrainrot(q) && !kinds.has("lowest-income")) ||
     (/\b(came out|come out|released|release|added|introduced|debuted|debut)\b/.test(q) && /\b(brainrots?|units?|characters?)\b/.test(q) && !kinds.has("update-items") && !answerReleaseQuestion(question)) ||
     (/\b(lucky block|lucky blocks|block drops?|come out of|comes out of|drop from|drops from|inside the block)\b/.test(q) && !kinds.has("lucky-block") && !kinds.has("lucky-block-source")) ||
     (/\b(recipe|ingredients?|how do i craft|how to craft|combine)\b/.test(q) && !kinds.has("recipe") && !DB.rituals.some((ritual) => (q.includes(normalize(ritual.name)) || q.includes(normalize(ritual.result))) && /\b(recipe|ingredients?|craft|combine)\b/.test(q)));
@@ -1080,7 +1114,10 @@ function computeQuickAnswer(question: string): string | null {
   add(secretBlockRankingAnswer, firstIndex(/\bsecret\b/));
 
   const highestIncomeAnswer = answerHighestIncomeBrainrot(question);
-  add(highestIncomeAnswer, firstIndex(/\b(highest|top|best|richest|most)\b.*\b(income|earning|money|cash|earner|brainrot|unit)\b/));
+  add(highestIncomeAnswer, firstIndex(/\b(highest|top|best|richest|most)\b.*\b(income|earning|money|cash|earner|making|brainrot|unit)\b/));
+
+  const lowestIncomeAnswer = answerLowestIncomeBrainrot(question);
+  add(lowestIncomeAnswer, firstIndex(/\b(worst|weakest|poorest|lowest|least profitable|least earning)\b.*\b(brainrot|unit|earner)\b/));
 
   // Recipes and obtainment can coexist with every other answer type.
   const asksObtain = /\b(how (?:do|to) (?:i )?(?:get|obtain|find|catch)|where (?:do|to) (?:i )?(?:get|find)|obtain method|how is .* obtained)\b/.test(q);
@@ -1131,6 +1168,10 @@ function computeQuickAnswer(question: string): string | null {
     { kind: "personal-favorite", test: /\b(fav|favorite|favourite)\b/ },
     { kind: "personal-pet", test: /\b(my cat|my cats|my pet|my pets|cat name|pet name)\b/ },
     { kind: "income", test: /\b(income|earn|earning|per second|money making|money maker|how much)\b/ },
+    // Keep high/low ranking intents separate: a prompt asking for both must not
+    // be marked complete merely because one ranking was answered.
+    { kind: "highest-income", test: /\b(?:highest|top|best|richest|most profitable)\b.{0,45}\b(?:money|cash|income|earning|earnings|making|maker|earner|profit|per second|\/s)\b.{0,35}\b(?:brainrots?|units?|earners?)\b|\b(?:brainrots?|units?)\b.{0,45}\b(?:makes?|earns?|generates?|produces?)\b.{0,25}\b(?:most|highest)\b.{0,20}\b(?:money|cash|income)\b|\b(?:highest|top|best|richest)\s+(?:money\s+)?(?:making|earning)\s+(?:brainrots?|units?)\b|\b(?:highest|top|best)\s+money\s+maker\b/ },
+    { kind: "lowest-income", test: /\b(?:worst|weakest|poorest|lowest|least profitable|least earning)\b.{0,40}\b(?:brainrots?|units?|earners?)\b|\b(?:brainrots?|units?)\b.{0,40}\b(?:worst|weakest|poorest|lowest earning|lowest income)\b/ },
     { kind: "rarity", test: /\b(rarity|what rarity|which rarity|tier)\b/ },
     { kind: "existence", test: /\b(exist|exists|how many|count|quantity|stock)\b/ },
     { kind: "appearance", test: /\b(look like|looks like|appearance|visual|resemble|resembles)\b/ },
@@ -1162,7 +1203,9 @@ function computeQuickAnswer(question: string): string | null {
       (requested.some((intent) => intent.kind === "release") && !hasLocalRelease) ||
       (requested.some((intent) => intent.kind === "block") && !hasLocalBlock) ||
       (requested.some((intent) => intent.kind === "recipe") && !hasLocalRecipe) ||
-      ((fields.income || fields.rarity || fields.exists) && namedUnits.length > 0 && !hasLocalCatalog && !answerHighestIncomeBrainrot(question));
+      ((fields.income || fields.rarity || fields.exists) && namedUnits.length > 0 && !hasLocalCatalog && !answerHighestIncomeBrainrot(question)) ||
+      (requested.some((intent) => intent.kind === "highest-income") && !highestIncomeAnswer) ||
+      (requested.some((intent) => intent.kind === "lowest-income") && !lowestIncomeAnswer);
     if (unresolved) return null;
   }
 
