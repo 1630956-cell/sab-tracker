@@ -1,4 +1,3 @@
-
 /**
  * Verified overrides for gaps or stale values in generated SAB source snapshots.
  *
