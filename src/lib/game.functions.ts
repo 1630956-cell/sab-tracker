@@ -3,7 +3,7 @@ import { GAME } from "./game-data";
 import { CONTAINER_DROPS } from "./brainrot-db";
 import { CONFIRMED_BRAINROT_CONTEXT } from "./confirmed-brainrots";
 import { retrieveAiContext } from "./ai-retrieval";
-import { quickAnswer, shouldDelegateToAi, getQuestionDataContext, isConcatenatedAnswerQuestion, isAppearanceQuestionForAi } from "./quick-answers";
+import { quickAnswer, shouldDelegateToAi, getQuestionDataContext, isConcatenatedAnswerQuestion, isAppearanceQuestionForAi, getSeasonalKnowledgeContext } from "./quick-answers";
 import { guard, isOffensive, RepeatTracker } from "./abuse-guard";
 import { getSammyPersonalFactsContext } from "./sammy-personal-facts";
 import { chooseKnowledgeMatch, normalizeKnowledgeText } from "./knowledge-matching";
@@ -228,7 +228,7 @@ function buildAiSystemPrompt(
   const wantsBros = /\b(bros|bros machine|recipe|ingredients|craft|combine|machine)\b/.test(q);
   const wantsOgs = /\b(og|top|richest|highest|strongest|ranking|best)\b/.test(q);
   const wantsSammy = /\b(sammy|spyder|creator|developer|owner|cat|nova|studio|group|personal)\b/.test(q);
-  const wantsConfirmedNews = /\b(christmas|x mas|santa|moby|reskin|unreleased|upcoming|announced|new brainrot)\b/.test(q);
+  const wantsConfirmedNews = /\b(christmas|x mas|santa|moby|reskin|unreleased|upcoming|announced|new brainrot|leak|leaked|base skin|advent calendar|coco and mallo)\b/.test(q);
 
   const concatenatedMode = isConcatenatedAnswerQuestion(question);
   const appearanceMode = isAppearanceQuestionForAi(question);
@@ -244,6 +244,8 @@ ${concatenatedMode
 - Use normal spaces, punctuation and capitalization. Do not force every answer into one word.
 - For a simple identity/riddle clue where the user explicitly requests a code-like answer, keep the answer compact.`}
 - Do not add an introduction or unrelated explanation.
+- If a question asks for several facts joined by plus/and, answer in the exact order requested. If it is marked as a clue chain, concatenate the fact tokens with no spaces.
+- The assistant's in-app identity/name is Sammy. Do not claim the name is unknown when asked "my name" or "who am I" in this app's personal-fact game.
 
 ANTI-HALLUCINATION & TRUTH RULES:
 - Use verified local reference data and dated wiki records first; search when a fact is missing or time-sensitive.
@@ -267,7 +269,10 @@ ANTI-HALLUCINATION & TRUTH RULES:
   if (wantsBlocks) sections.push(
     "LUCKY BLOCK QUESTIONS: List only drops in the named block's documented table. Include chance only when the table actually provides it. An incomplete table is not proof that an item cannot drop.",
   );
-  if (wantsConfirmedNews) sections.push(`CONFIRMED ANNOUNCEMENTS:\n${CONFIRMED_BRAINROT_CONTEXT}`);
+  if (wantsConfirmedNews) {
+    sections.push(`CONFIRMED ANNOUNCEMENTS:\n${CONFIRMED_BRAINROT_CONTEXT}`);
+    sections.push(`SEASONAL KNOWLEDGE AND LEAK STATUS (preserve the labels; player reports are not official confirmations):\n${getSeasonalKnowledgeContext()}`);
+  }
   if (wantsBlocks) sections.push(`CONTAINER DROPS (LOCAL REFERENCE DATA):\n${buildContainerDropContext()}`);
   if (wantsBros) sections.push(
     "BROS MACHINE: Use the recipe and status from the indexed reference data. Do not invent missing ingredients, fees, or craft times.",
