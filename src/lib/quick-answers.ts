@@ -5,9 +5,29 @@ import { existsForWithAdditional } from "./mutation-exists-additional";
 import { MUTATIONS } from "./mutations";
 import { getSammyPersonalFactsAnswer } from "./sammy-personal-facts";
 import { confirmedBrainrotAnswer } from "./confirmed-brainrots";
+import { getVerifiedBrainrotDataCorrection } from "./brainrot-data-corrections";
 
 type Rule = { test: RegExp; answer: () => string };
 type Unit = (typeof UNITS)[number];
+
+/**
+ * Resolve income from the generated codex, then overlay explicitly verified
+ * corrections when a snapshot has a blank or stale value. Every income-based
+ * answer path must use these helpers so rankings agree with direct lookups.
+ */
+function getUnitBaseIncome(unit: Unit): number | null {
+  const correction = getVerifiedBrainrotDataCorrection(unit[0]);
+  if (correction?.baseIncomePerSecond != null && Number.isFinite(correction.baseIncomePerSecond)) {
+    return correction.baseIncomePerSecond;
+  }
+  return Number.isFinite(unit[3]) ? unit[3] : null;
+}
+
+function getUnitIncomeDisplay(unit: Unit): string {
+  const correction = getVerifiedBrainrotDataCorrection(unit[0]);
+  if (correction?.baseIncomeDisplay) return correction.baseIncomeDisplay;
+  return typeof unit[2] === "string" && unit[2].trim() && unit[2] !== "?" ? unit[2] : "Unknown";
+}
 
 const latest = UPDATES[0]!;
 const codes = DB.codes.filter((c) => c.status === "active").map((c) => c.code).join(", ");
@@ -108,7 +128,7 @@ function plainNumber(value: number): string { return Number.isFinite(value) ? St
 function formatUnit(unit: Unit, fields: ReturnType<typeof requestedFields>, includeName = false): string {
   const parts: string[] = [];
   if (fields.rarity) parts.push(unit[1] || "Unknown");
-  if (fields.income) parts.push(unit[2] || "Unknown");
+  if (fields.income) parts.push(getUnitIncomeDisplay(unit));
   if (fields.exists) parts.push(unit[6] == null ? "Unknown" : plainNumber(unit[6]));
   const values = parts.join(" · ");
   return includeName ? `${unit[0]}${values ? ` — ${values}` : ""}` : values;
@@ -276,8 +296,8 @@ function getRequestedCount(q: string): number {
 }
 
 function bestSecretAnswer(): string {
-  const bestSecret = UNITS.filter((unit) => unit[1].toLowerCase() === "secret").sort((a, b) => b[3] - a[3])[0];
-  return bestSecret ? `Best Secret:\n${bestSecret[0]} — ${bestSecret[2]}.` : "Best Secret: Unknown.";
+  const bestSecret = UNITS.filter((unit) => unit[1].toLowerCase() === "secret" && getUnitBaseIncome(unit) !== null).sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!)[0];
+  return bestSecret ? `Best Secret:\n${bestSecret[0]} — ${getUnitIncomeDisplay(bestSecret)}.` : "Best Secret: Unknown.";
 }
 
 function answerFromCatalog(question: string): string | null {
@@ -309,7 +329,7 @@ function answerFromCatalog(question: string): string | null {
   if (asksRanking) {
     const count = getRequestedCount(q);
     const rankingFields = { income: fields.income, rarity: fields.rarity, exists: fields.exists };
-    return [...UNITS].filter((unit) => Number.isFinite(unit[3])).sort((a, b) => b[3] - a[3]).slice(0, count).map((unit, index) => `${index + 1}. ${formatUnit(unit, rankingFields, true)}`).join("\n");
+    return [...UNITS].filter((unit) => getUnitBaseIncome(unit) !== null).sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!).slice(0, count).map((unit, index) => `${index + 1}. ${formatUnit(unit, rankingFields, true)}`).join("\n");
   }
   const thresholdMatch = q.match(/\b(over|above|more than|greater than|at least|under|below|less than)\s+\$?([\d,.]+)\s*(billion|million|thousand|[kmb])?\b/);
   if (thresholdMatch && /\b(brainrots?|units?)\b/.test(q)) {
@@ -318,7 +338,7 @@ function answerFromCatalog(question: string): string | null {
     const multiplier = suffix === "b" || suffix === "billion" ? 1_000_000_000 : suffix === "m" || suffix === "million" ? 1_000_000 : suffix === "k" || suffix === "thousand" ? 1_000 : 1;
     const threshold = amount * multiplier;
     const lower = ["under", "below", "less than"].includes(thresholdMatch[1]!);
-    const matches = UNITS.filter((unit) => lower ? unit[3] < threshold : unit[3] >= threshold).sort((a, b) => b[3] - a[3]).slice(0, 20);
+    const matches = UNITS.filter((unit) => { const income = getUnitBaseIncome(unit); return income !== null && (lower ? income < threshold : income >= threshold); }).sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!).slice(0, 20);
     return matches.length ? matches.map((unit) => formatUnit(unit, fields, true)).join("\n") : "No Brainrots match that income range.";
   }
   const scopedSource = hasSpecificSource(q);
@@ -371,9 +391,9 @@ function isConfirmedObtainableOG(unit: Unit): boolean {
 }
 
 function bestObtainableOGAnswer(): string {
-  const best = UNITS.filter(isConfirmedObtainableOG).sort((a, b) => b[3] - a[3])[0];
+  const best = UNITS.filter((unit) => isConfirmedObtainableOG(unit) && getUnitBaseIncome(unit) !== null).sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!)[0];
   if (!best) return "Strawberry Elephant ($750M/s) with 1,269 exist (Red Carpet spawn).";
-  return `${best[0]} (${best[2]}) with ${best[6] ? best[6].toLocaleString() : "unpublished"} exist (${best[4] || "Red Carpet spawn"}).`;
+  return `${best[0]} (${getUnitIncomeDisplay(best)}) with ${best[6] ? best[6].toLocaleString() : "unpublished"} exist (${best[4] || "Red Carpet spawn"}).`;
 }
 
 function answerFromUpdates(question: string): string | null {
@@ -733,9 +753,9 @@ function toAnswerToken(value: string): string {
  */
 function getHighestIncomeUnit(): Unit | null {
   const ranked = UNITS
-    .filter((unit) => Number.isFinite(unit[3]))
+    .filter((unit) => getUnitBaseIncome(unit) !== null)
     .slice()
-    .sort((a, b) => b[3] - a[3]);
+    .sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!);
   return ranked[0] ?? null;
 }
 
@@ -757,10 +777,10 @@ function asksHighestIncomeBrainrot(q: string): boolean {
 
 /** "Worst" is explicitly defined as the lowest positive, published BASE income. */
 function getLowestIncomeUnits(): Unit[] {
-  const candidates = UNITS.filter((unit) => Number.isFinite(unit[3]) && unit[3] > 0);
+  const candidates = UNITS.filter((unit) => { const income = getUnitBaseIncome(unit); return income !== null && income > 0; });
   if (!candidates.length) return [];
-  const lowest = Math.min(...candidates.map((unit) => unit[3]));
-  return candidates.filter((unit) => unit[3] === lowest);
+  const lowest = Math.min(...candidates.map((unit) => getUnitBaseIncome(unit)!));
+  return candidates.filter((unit) => getUnitBaseIncome(unit) === lowest);
 }
 
 function getLowestIncomeBrainrotToken(): string | null {
@@ -776,14 +796,14 @@ function asksLowestIncomeBrainrot(q: string): boolean {
 function answerHighestIncomeBrainrot(question: string): string | null {
   if (!asksHighestIncomeBrainrot(normalize(question))) return null;
   const unit = getHighestIncomeUnit();
-  return unit ? `${unit[0]} — ${unit[2]} base income.` : null;
+  return unit ? `${unit[0]} — ${getUnitIncomeDisplay(unit)} base income.` : null;
 }
 
 function answerLowestIncomeBrainrot(question: string): string | null {
   if (!asksLowestIncomeBrainrot(normalize(question))) return null;
   const units = getLowestIncomeUnits();
   if (!units.length) return null;
-  return `Lowest published base-income Brainrot${units.length > 1 ? "s" : ""}: ${units.map((unit) => `${unit[0]} (${unit[2]})`).join(", ")}. This defines "worst" by lowest recorded base income, not subjective value.`;
+  return `Lowest published base-income Brainrot${units.length > 1 ? "s" : ""}: ${units.map((unit) => `${unit[0]} (${getUnitIncomeDisplay(unit)})`).join(", ")}. This defines "worst" by lowest recorded base income, not subjective value.`;
 }
 
 type AnswerSlot = { index: number; end: number; kind: string; value: string };
@@ -799,9 +819,9 @@ function getRarestIncomeToken(): string | null {
 function getTopUnitToken(q: string): string | null {
   const topCount = getRequestedCount(q);
   const ranked = UNITS
-    .filter((unit) => Number.isFinite(unit[3]))
+    .filter((unit) => getUnitBaseIncome(unit) !== null)
     .slice()
-    .sort((a, b) => b[3] - a[3]);
+    .sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!);
   const requested = /\btop\s+\d{1,2}\b|\b\d{1,2}\s+(?:richest|highest|best)\b/.test(q)
     ? ranked.slice(0, topCount)
     : ranked.slice(0, 1);
@@ -811,7 +831,7 @@ function getTopUnitToken(q: string): string | null {
 function getUnitRequestedFieldToken(unit: Unit, q: string): string | null {
   const fieldRules: { kind: string; regex: RegExp; value: string }[] = [
     { kind: "rarity", regex: /\b(rarity|rarities|what rarity|which rarity|tier|what tier|which tier)\b/g, value: String(unit[1] ?? "") },
-    { kind: "income", regex: /\b(income|earn(?:s|ing)?|per second|money|cash|dollars?|makes?|making|generates?|produces?|how much|\/s|ps)\b/g, value: String(unit[2] ?? "") },
+    { kind: "income", regex: /\b(income|earn(?:s|ing)?|per second|money|cash|dollars?|makes?|making|generates?|produces?|how much|\/s|ps)\b/g, value: getUnitIncomeDisplay(unit) },
     { kind: "existence", regex: /\b(exist(?:s|ence|ing)?|spawn(?:ed)?|how many|count|quantity|stock|owned)\b/g, value: unit[6] == null ? "unknown" : String(unit[6]) },
     { kind: "obtain", regex: /\b(obtain(?:ed|able|ment)?|get|find|spawn|source|where)\b/g, value: String(unit[4] ?? "") },
   ];
@@ -878,7 +898,7 @@ function extractConcatenatedFacts(question: string): string | null {
     return active.length ? active.join("") : "none";
   });
   addPattern("best-obtainable-og", /\b(?:best|highest|strongest|top)\b.*\b(?:obtainable|obtain|available)\b.*\bog\b|\bog\b.*\b(?:best|highest|strongest|top)\b.*\b(?:obtainable|obtain|available)\b/, () => {
-    const best = UNITS.filter(isConfirmedObtainableOG).slice().sort((a, b) => b[3] - a[3])[0];
+    const best = UNITS.filter((unit) => isConfirmedObtainableOG(unit) && getUnitBaseIncome(unit) !== null).slice().sort((a, b) => getUnitBaseIncome(b)! - getUnitBaseIncome(a)!)[0];
     return best ? toAnswerToken(best[0]) : null;
   });
 
