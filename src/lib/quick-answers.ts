@@ -472,6 +472,15 @@ VISUAL_BY_UNIT.set(
   "Coco resembles a hot-chocolate cup with a red-and-white straw; Mallo resembles a marshmallow wearing a green-and-red scarf and a Santa hat.",
 );
 
+const VISUAL_UNIT_DISPLAY_NAMES = new Map<string, string>();
+for (const unit of UNITS) {
+  const key = normalize(unit[0]);
+  if (VISUAL_BY_UNIT.has(key)) VISUAL_UNIT_DISPLAY_NAMES.set(key, unit[0]);
+}
+for (const name of ["Pot Hotspot", "Los Mobilis", "Coco and Mallo"]) {
+  VISUAL_UNIT_DISPLAY_NAMES.set(normalize(name), name);
+}
+
 type VisualClue = { unit: string; token: string; description: string; pattern: RegExp };
 const VISUAL_CLUES: VisualClue[] = [
   {
@@ -676,6 +685,20 @@ function answerAppearanceQuestion(question: string): string | null {
   if (seasonal && /Coco and Mallo:/.test(seasonal)) return seasonal;
   const clue = matchVisualClue(question);
   if (clue) return `${clue.unit}: ${clue.description}`;
+
+  // Visual metadata can exist for a block-drop Brainrot that is not present in the
+  // current Codex roster. Check the visual catalogue directly before searching UNITS.
+  const padded = ` ${normalize(question)} `;
+  const namedVisuals: [string, string | undefined][] = [
+    ["Pot Hotspot", VISUAL_BY_UNIT.get(normalize("Pot Hotspot"))],
+    ["Los Mobilis", VISUAL_BY_UNIT.get(normalize("Los Mobilis"))],
+    ["Coco and Mallo", VISUAL_BY_UNIT.get(normalize("Coco and Mallo"))],
+  ];
+  const explicit = namedVisuals
+    .filter((entry) => Boolean(entry[1]) && padded.includes(` ${normalize(entry[0])} `))
+    .sort((a, b) => normalize(b[0]).length - normalize(a[0]).length)[0];
+  if (explicit?.[1]) return `${explicit[0]}: ${explicit[1]}`;
+
   const units = findAllUnits(question, UNITS);
   const unit = units[0] ?? findUnit(question);
   if (!unit) return null;
@@ -697,36 +720,210 @@ function getSammyAgeToken(now = new Date()): string {
   return String(age);
 }
 
+function toAnswerToken(value: string): string {
+  return normalize(value).replace(/\s+/g, "");
+}
+
+/**
+ * Resolve the highest base-income Brainrot from the actual codex data instead of
+ * hard-coding a name. UNITS[3] is the numeric base income used by the existing
+ * ranking functions; UNITS[2] is its display value (for example "$1B/s").
+ */
+function getHighestIncomeUnit(): Unit | null {
+  const ranked = UNITS
+    .filter((unit) => Number.isFinite(unit[3]))
+    .slice()
+    .sort((a, b) => b[3] - a[3]);
+  return ranked[0] ?? null;
+}
+
+function getHighestIncomeBrainrotToken(): string | null {
+  const unit = getHighestIncomeUnit();
+  return unit ? toAnswerToken(unit[0]) : null;
+}
+
+function asksHighestIncomeBrainrot(q: string): boolean {
+  return /\b(?:highest|top|best|richest)\s+(?:(?:money|cash)\s+(?:making|maker)|(?:money|cash)\s+earning|earning|income|earner)\s+(?:brainrots?|units?|earners?)\b/.test(q)
+    || /\b(?:brainrot|unit)\s+(?:that\s+)?(?:makes?|earns?|generates?)\s+(?:the\s+)?(?:most|highest)\s+(?:money|cash|income)\b/.test(q)
+    || /\b(?:what|which)\s+(?:is\s+)?(?:the\s+)?(?:highest|top|best)\s+(?:earning|income|money\s+making)\s+(?:brainrot|unit)\b/.test(q)
+    || /\b(?:highest|top|best)\s+money\s+maker\b/.test(q);
+}
+
+function answerHighestIncomeBrainrot(question: string): string | null {
+  if (!asksHighestIncomeBrainrot(normalize(question))) return null;
+  const unit = getHighestIncomeUnit();
+  return unit ? `${unit[0]} — ${unit[2]} base income.` : null;
+}
+
+type AnswerSlot = { index: number; end: number; kind: string; value: string };
+
+function getRarestIncomeToken(): string | null {
+  const unit = UNITS
+    .filter((candidate) => candidate[6] !== null && candidate[6] > 0)
+    .slice()
+    .sort((a, b) => a[6]! - b[6]!)[0];
+  return unit ? toAnswerToken(unit[0]) : null;
+}
+
+function getTopUnitToken(q: string): string | null {
+  const topCount = getRequestedCount(q);
+  const ranked = UNITS
+    .filter((unit) => Number.isFinite(unit[3]))
+    .slice()
+    .sort((a, b) => b[3] - a[3]);
+  const requested = /\btop\s+\d{1,2}\b|\b\d{1,2}\s+(?:richest|highest|best)\b/.test(q)
+    ? ranked.slice(0, topCount)
+    : ranked.slice(0, 1);
+  return requested.length ? requested.map((unit) => toAnswerToken(unit[0])).join("") : null;
+}
+
+function getUnitRequestedFieldToken(unit: Unit, q: string): string | null {
+  const fieldRules: { kind: string; regex: RegExp; value: string }[] = [
+    { kind: "rarity", regex: /\b(rarity|rarities|what rarity|which rarity|tier|what tier|which tier)\b/g, value: String(unit[1] ?? "") },
+    { kind: "income", regex: /\b(income|earn(?:s|ing)?|per second|money|cash|dollars?|makes?|making|generates?|produces?|how much|\/s|ps)\b/g, value: String(unit[2] ?? "") },
+    { kind: "existence", regex: /\b(exist(?:s|ence|ing)?|spawn(?:ed)?|how many|count|quantity|stock|owned)\b/g, value: unit[6] == null ? "unknown" : String(unit[6]) },
+    { kind: "obtain", regex: /\b(obtain(?:ed|able|ment)?|get|find|spawn|source|where)\b/g, value: String(unit[4] ?? "") },
+  ];
+  const selected = fieldRules.flatMap((rule) => {
+    const match = rule.regex.exec(q);
+    return match && rule.value ? [{ index: match.index, value: rule.value }] : [];
+  }).sort((a, b) => a.index - b.index);
+  if (!selected.length) return null;
+  return selected.map((item) => toAnswerToken(item.value)).join("");
+}
+
 function extractConcatenatedFacts(question: string): string | null {
   const q = normalize(question)
     .replace(/\bfav kid of tacos?\b/g, "fav kind of tacos")
     .replace(/\bfav kind tacos?\b/g, "fav kind of tacos");
-  const facts: { index: number; value: string }[] = [];
-  const patterns: { regex: RegExp; value: string }[] = [
-    { regex: /\b(?:my name|who am i|what is my name|what s my name)\b/g, value: "sammy" },
-    // Include age as its own segment. Previously it was silently skipped, turning
-    // "my name, age and favourite Brainrot" into the incomplete "sammymeowl".
-    { regex: /\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/g, value: getSammyAgeToken() },
-    { regex: /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b/g, value: "carneasada" },
-    { regex: /\b(?:fav|favorite|favourite)\s+(?:brainrot|unit)\b/g, value: "meowl" },
-    { regex: /\b(?:fav|favorite|favourite)\s+mutation\b/g, value: "yinyang" },
-    { regex: /\b(?:my\s+)?(?:cat|cats|pet)(?:\s+name)?\b/g, value: "nova" },
-  ];
-  for (const { regex, value } of patterns) {
-    for (const match of q.matchAll(regex)) facts.push({ index: match.index ?? 0, value });
+  if (!q) return null;
+
+  const slots: AnswerSlot[] = [];
+  const addPattern = (kind: string, regex: RegExp, resolve: () => string | null) => {
+    const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
+    for (const match of q.matchAll(global)) {
+      const value = resolve();
+      if (value) slots.push({ index: match.index ?? 0, end: (match.index ?? 0) + match[0].length, kind, value: toAnswerToken(value) });
+    }
+  };
+
+  // Personal facts are independent slots. They can appear in any order and can be
+  // combined with game facts in the same question.
+  addPattern("name", /\b(?:my name|who am i|what is my name|what s my name)\b/, () => "sammy");
+  addPattern("age", /\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/, () => getSammyAgeToken());
+  addPattern("favorite-taco", /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b/, () => "carneasada");
+  addPattern("favorite-brainrot", /\b(?:fav|favorite|favourite)\s+(?:brainrot|unit)\b/, () => "meowl");
+  addPattern("favorite-mutation", /\b(?:fav|favorite|favourite)\s+mutation\b/, () => "yinyang");
+  addPattern("pet-name", /\b(?:my\s+)?(?:cat|cats|pet)(?:\s+name)?\b/, () => "nova");
+  addPattern("creator", /\b(?:who created|who made|creator of|game creator|game owner)\b/, () => "sammy");
+  addPattern("studio", /\b(?:which|what)\s+(?:studio|company)\b|\b(?:studio|company)\s+(?:name|is)\b/, () => "dobigstudios");
+
+  const highestIncomePattern = /\b(?:highest|top|best|richest)\s+(?:(?:money|cash)\s+(?:making|maker)|(?:money|cash)\s+earning|earning|income|earner)\s+(?:brainrots?|units?|earners?)\b|\b(?:highest|top|best)\s+money\s+maker\b|\b(?:brainrot|unit)\s+(?:that\s+)?(?:makes?|earns?|generates?)\s+(?:the\s+)?(?:most|highest)\s+(?:money|cash|income)\b/;
+  addPattern("highest-income", highestIncomePattern, () => getHighestIncomeBrainrotToken());
+  addPattern("rarest", /\b(?:rarest|least common|fewest existing)\s+(?:brainrots?|units?)\b/, () => getRarestIncomeToken());
+  addPattern("top-list", /\btop\s+\d{1,2}\s+(?:richest\s+)?(?:brainrots?|units?)\b/, () => getTopUnitToken(q));
+
+  // Visual clue slots are based on descriptions, not guesses from a name.
+  const visualClue = matchVisualClue(q);
+  if (visualClue) {
+    slots.push({ index: visualClue.index, end: visualClue.index + visualClue.description.length, kind: "appearance", value: visualClue.token });
+  } else if (isAppearanceQuestion(question)) {
+    const padded = ` ${q} `;
+    const namedVisual = [...VISUAL_UNIT_DISPLAY_NAMES.entries()]
+      .filter(([normalizedName]) => padded.includes(` ${normalizedName} `))
+      .sort((a, b) => b[0].length - a[0].length)[0];
+    if (namedVisual) {
+      const index = q.indexOf(namedVisual[0]);
+      slots.push({ index: Math.max(0, index), end: Math.max(0, index) + namedVisual[0].length, kind: "appearance", value: toAnswerToken(namedVisual[1]) });
+    }
   }
 
-  // A visual description is a valid clue segment in an answer chain. This fixes
-  // questions such as: "what brainrot looks like a skeleton holding a phone plus my name".
-  const visualClue = matchVisualClue(q);
-  if (visualClue) facts.push({ index: visualClue.index, value: visualClue.token });
+  // Common single-answer game facts can also be one segment in a compound clue.
+  addPattern("latest-update", /\b(?:latest|newest|most recent|last|current) update\b/, () => `update${latest.n}`);
+  addPattern("game-release", /\b(?:game release date|when the game released|when was the game released)\b/, () => toAnswerToken(GAME.released));
+  addPattern("active-codes", /\b(?:active codes?|any active codes?)\b/, () => {
+    const active = DB.codes.filter((code) => code.status === "active").map((code) => code.code);
+    return active.length ? active.join("") : "none";
+  });
+  addPattern("best-obtainable-og", /\b(?:best|highest|strongest|top)\b.*\b(?:obtainable|obtain|available)\b.*\bog\b|\bog\b.*\b(?:best|highest|strongest|top)\b.*\b(?:obtainable|obtain|available)\b/, () => {
+    const best = UNITS.filter(isConfirmedObtainableOG).slice().sort((a, b) => b[3] - a[3])[0];
+    return best ? toAnswerToken(best[0]) : null;
+  });
 
-  if (facts.length < 2) return null;
-  facts.sort((a, b) => a.index - b.index);
-  return facts.map((fact) => fact.value).join("");
+  // Named-unit questions can contribute one or more requested fields. This makes
+  // chains such as "my name + Kitsune income + rarity" work without a special case.
+  const requested = requestedFields(q);
+  const asksObtain = /\b(obtain|obtained|get|find|where|source|spawn)\b/.test(q);
+  if (requested.income || requested.rarity || requested.exists || asksObtain) {
+    for (const unit of findAllUnits(question, UNITS)) {
+      const value = getUnitRequestedFieldToken(unit, q);
+      if (!value) continue;
+      const nameIndex = q.indexOf(normalize(unit[0]));
+      slots.push({ index: nameIndex >= 0 ? nameIndex : 0, end: (nameIndex >= 0 ? nameIndex : 0) + normalize(unit[0]).length, kind: "unit-fields", value });
+    }
+  }
+
+  // Update/date, Lucky Block and recipe requests are included when their local data
+  // can resolve them. Unknown portions are deliberately not fabricated.
+  const updateNumber = q.match(/\b(?:update|u)\s*(\d{1,3}(?:\.\d+)?)\b/);
+  if (updateNumber && /\b(brainrots?|units?|characters?|what|which|came out|released|added|introduced)\b/.test(q)) {
+    const update = UPDATES.find((item) => Number(item.n) === Number(updateNumber[1]));
+    if (update) {
+      const names = update.items.filter((item) => typeof item === "string" && item.trim()).map((item) => toAnswerToken(item)).filter(Boolean);
+      if (names.length) slots.push({ index: updateNumber.index ?? q.indexOf(updateNumber[0]), end: (updateNumber.index ?? 0) + updateNumber[0].length, kind: "update-items", value: names.join("") });
+    }
+  }
+
+  const dropAnswer = answerFromLuckyBlocks(question);
+  if (dropAnswer) {
+    const table = DROP_TABLES.find((entry) => normalize(dropAnswer).startsWith(normalize(entry.label)));
+    if (table) {
+      const tableIndex = q.indexOf(normalize(table.label));
+      const names = table.drops.map((drop) => toAnswerToken(drop.name)).join("");
+      if (names) slots.push({ index: tableIndex >= 0 ? tableIndex : q.indexOf("lucky block"), end: q.length, kind: "lucky-block", value: names });
+    } else {
+      const reverseUnit = findUnit(question);
+      if (reverseUnit) slots.push({ index: q.indexOf(normalize(reverseUnit[0])), end: q.length, kind: "lucky-block-source", value: toAnswerToken(dropAnswer) });
+    }
+  }
+
+  const recipeMatch = DB.bros.find((bro) => q.includes(normalize(bro.name)) && /\b(recipe|ingredients?|craft|make|combine)\b/.test(q));
+  if (recipeMatch) {
+    const index = q.indexOf(normalize(recipeMatch.name));
+    slots.push({ index: index >= 0 ? index : 0, end: q.length, kind: "recipe", value: toAnswerToken(recipeMatch.recipe) });
+  }
+
+  // Remove duplicate slots and overlapping matches for the same fact kind. This
+  // prevents a single phrase from being counted twice by synonymous patterns.
+  const deduped: AnswerSlot[] = [];
+  for (const slot of slots.sort((a, b) => a.index - b.index || a.end - b.end)) {
+    if (deduped.some((existing) => existing.kind === slot.kind && existing.value === slot.value)) continue;
+    deduped.push(slot);
+  }
+
+  if (deduped.length < 2) return null;
+
+  // Only serialize true clue/fact chains. Ordinary multi-part informational questions
+  // (for example, appearance + a Lucky Block drop list) must remain readable prose.
+  const personalKinds = new Set(["name", "age", "favorite-taco", "favorite-brainrot", "favorite-mutation", "pet-name", "creator"]);
+  const personalSlotCount = deduped.filter((slot) => personalKinds.has(slot.kind)).length;
+  const hasPersonalAndOther = personalSlotCount > 0 && deduped.some((slot) => !personalKinds.has(slot.kind));
+  const hasExplicitChainMarker = /\b(plus|then|followed by|combined with|answer chain|riddle|puzzle|decode|decipher|brain teaser)\b/.test(q);
+  if (personalSlotCount < 2 && !hasPersonalAndOther && !hasExplicitChainMarker) return null;
+
+  // Do not return a partial chain. If the question explicitly asks for an answer type
+  // that this file cannot resolve, let the AI/retrieval path handle the whole prompt.
+  const kinds = new Set(deduped.map((slot) => slot.kind));
+  const unresolved =
+    (isAppearanceQuestion(question) && !kinds.has("appearance") && !kinds.has("unit-fields")) ||
+    (/\b(came out|come out|released|release|added|introduced|debuted|debut)\b/.test(q) && /\b(brainrots?|units?|characters?)\b/.test(q) && !kinds.has("update-items") && !answerReleaseQuestion(question)) ||
+    (/\b(lucky block|lucky blocks|block drops?|come out of|comes out of|drop from|drops from|inside the block)\b/.test(q) && !kinds.has("lucky-block") && !kinds.has("lucky-block-source")) ||
+    (/\b(recipe|ingredients?|how do i craft|how to craft|combine)\b/.test(q) && !kinds.has("recipe") && !DB.rituals.some((ritual) => (q.includes(normalize(ritual.name)) || q.includes(normalize(ritual.result))) && /\b(recipe|ingredients?|craft|combine)\b/.test(q)));
+  if (unresolved) return null;
+
+  return deduped.map((slot) => slot.value).join("");
 }
 
-/** True only for multi-fact clue chains that must be returned as one concatenated word. */
 export function isConcatenatedAnswerQuestion(question: string): boolean {
   return extractConcatenatedFacts(question) !== null
     || /\b(riddle|puzzle|decode|decipher|brain teaser)\b/i.test(question);
@@ -783,12 +980,12 @@ export function clearQuickAnswerCaches(): void {
 export function shouldDelegateToAi(question: string): boolean {
   const q = normalize(question);
   if (!q || NEEDS_WEB.test(q)) return false;
-  // Fully recognized clue chains are deterministic and should never wait for Gemini.
-  if (extractConcatenatedFacts(question)) return false;
-  // Appearance questions use verified visual metadata locally when available; otherwise
-  // they need descriptive-source retrieval rather than a guessed one-word answer.
+
+  // A complete locally-resolvable answer always wins, including compound questions.
+  // This check deliberately happens before the old multi-intent delegation heuristic.
+  if (quickAnswer(question) !== null) return false;
+
   if (isAppearanceQuestion(question) && answerAppearanceQuestion(question) === null) return true;
-  // Month/year and update-number release questions are served from the local update roster.
   if (/\b(came out|come out|released|release|added|introduced|debuted|debut)\b/.test(q)
       && /\b(brainrots?|units?|characters?)\b/.test(q)
       && answerReleaseQuestion(question) === null) return true;
@@ -805,23 +1002,18 @@ export function shouldDelegateToAi(question: string): boolean {
     /\breskin\b/,
   ];
 
-  // Compound / multi-intent questions still reach the model. A straightforward
-  // request for one field across a few named units is deterministic and stays local.
   if (intentPatterns.filter((pattern) => pattern.test(q)).length >= 2) return true;
   const mentionedUnits = findAllUnits(question, UNITS);
   if (mentionedUnits.length > 1) {
     const fields = requestedFields(q);
-    const asksComparison = /\b(compare|versus|\bvs\b|better|worth|strategy|recommend|trade)\b/.test(q);
+    const asksComparison = /\b(compare|versus|vs|better|worth|strategy|recommend|trade)\b/.test(q);
     const simpleMultiStat = (fields.income || fields.rarity || fields.exists) && !asksComparison && mentionedUnits.length <= 10;
     if (!simpleMultiStat) return true;
   }
   if (/\b(riddle|riddles|puzzle|puzzles|decode|decipher|brain teaser)\b/i.test(q)) return true;
   if (hasSpecificSource(q) && RANKING_WORDS.test(q) && !secretLuckyBlockAnswer(q)) return true;
 
-  // Single Sammy fact lookups and deterministic catalogue answers stay instant.
   if (getSammyPersonalFactsAnswer(question)) return false;
-  if (quickAnswer(question) !== null) return false;
-
   const hasMutation = findRequestedMutation(q) !== null;
   const hasUnit = mentionedUnits.length > 0;
   const hasNumberClue = /\b(?:and|plus|then)\s+\d+\b/.test(q);
@@ -837,67 +1029,145 @@ export function getQuestionDataContext(question: string): string {
 function computeQuickAnswer(question: string): string | null {
   const concatenatedFacts = extractConcatenatedFacts(question);
   if (concatenatedFacts) return concatenatedFacts;
-  // Specific curated seasonal/leak records are answerable locally even when the
-  // question contains words such as "leak" or "currently" that otherwise force web.
+
+  const q = normalize(question);
+  if (!q) return null;
+  const answers: { text: string; index: number; order: number }[] = [];
+  let sequence = 0;
+  const firstIndex = (pattern: RegExp, fallback = 0): number => {
+    const match = pattern.exec(q);
+    return match?.index ?? fallback;
+  };
+  const add = (answer: string | null | undefined, index = 0) => {
+    const text = typeof answer === "string" ? answer.trim() : "";
+    if (!text || answers.some((existing) => normalize(existing.text) === normalize(text))) return;
+    answers.push({ text, index, order: sequence++ });
+  };
+
+  // Resolve all supported domains first, then sort by where each request appeared
+  // in the prompt. This avoids returning only the first match and preserves the
+  // player's requested order for ordinary multi-part answers too.
   const seasonalAnswer = answerSeasonalKnowledge(question);
-  if (seasonalAnswer) return seasonalAnswer;
+  add(seasonalAnswer, firstIndex(/\b(coco|mallo|elf|gingerbread|base|calendar|advent|leak|leaked)\b/));
+
   const releaseAnswer = answerReleaseQuestion(question);
-  if (releaseAnswer) return releaseAnswer;
+  add(releaseAnswer, firstIndex(/\b(?:update|u)\s*\d|\b(came out|come out|released|release|added|introduced|debuted|debut)\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/));
+
   const luckyBlockAnswer = answerFromLuckyBlocks(question);
-  if (luckyBlockAnswer) return luckyBlockAnswer;
+  add(luckyBlockAnswer, firstIndex(/\b(lucky block|lucky blocks|block drops?|drop from|drops from|come out of|comes out of)\b/));
+
   const visualAnswer = answerAppearanceQuestion(question);
-  if (visualAnswer) return visualAnswer;
+  const visualMatch = matchVisualClue(question);
+  add(visualAnswer, visualMatch?.index ?? firstIndex(/\b(look like|looks like|appearance|visual|resemble|resembles)\b/));
 
   const confirmed = confirmedBrainrotAnswer(question);
-  if (confirmed) return confirmed;
-  const q = normalize(question);
-  if (/\b(?:my name|who am i|what is my name|what s my name)\b/.test(q)) return "Sammy";
-  const personalAnswer = getSammyPersonalFactsAnswer(question);
-  if (!q || NEEDS_WEB.test(q)) return null;
-  if (/\bhacker elephants?\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephants?\b/.test(q)) return "1";
-  const answers: string[] = [];
-  if (personalAnswer) answers.push(personalAnswer);
-  const secretBlockRankingAnswer = secretLuckyBlockAnswer(q);
-  if (secretBlockRankingAnswer) answers.push(secretBlockRankingAnswer);
+  add(confirmed, firstIndex(/\b(christmas|x mas|santa|moby|reskin|unreleased|upcoming|announced|leak|leaked)\b/));
 
-  // Check obtain methods & recipes
+  const personalAnswer = getSammyPersonalFactsAnswer(question);
+  add(personalAnswer, firstIndex(/\b(my name|who am i|my age|how old|favorite|favourite|fav|my cat|my pet)\b/));
+
+  if (/\b(?:my name|who am i|what is my name|what s my name)\b/.test(q)) {
+    add("Sammy", firstIndex(/\b(?:my name|who am i|what is my name|what s my name)\b/));
+  }
+  if (/\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/.test(q)) {
+    add(`${getSammyAgeToken()} (calculated from Sammy's reported 2002 birth year)`, firstIndex(/\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/));
+  }
+  if (/\bhacker elephants?\b.*\b(exist|exists|confirmed|count|how many)\b|\b(exist|exists|confirmed|count|how many)\b.*\bhacker elephants?\b/.test(q)) {
+    add("1", firstIndex(/\bhacker elephants?\b/));
+  }
+
+  const secretBlockRankingAnswer = secretLuckyBlockAnswer(q);
+  add(secretBlockRankingAnswer, firstIndex(/\bsecret\b/));
+
+  const highestIncomeAnswer = answerHighestIncomeBrainrot(question);
+  add(highestIncomeAnswer, firstIndex(/\b(highest|top|best|richest|most)\b.*\b(income|earning|money|cash|earner|brainrot|unit)\b/));
+
+  // Recipes and obtainment can coexist with every other answer type.
   const asksObtain = /\b(how (?:do|to) (?:i )?(?:get|obtain|find|catch)|where (?:do|to) (?:i )?(?:get|find)|obtain method|how is .* obtained)\b/.test(q);
   const asksRecipe = /\b(recipe|ingredients?|how (?:do|to) (?:i )?(?:make|craft)|what.*(?:make|craft|combine))\b/.test(q);
-
-  // Bros recipes
-  const bro = DB.bros.find((b) => q.includes(normalize(b.name)));
-  if (bro && asksRecipe) {
-    answers.push(bro.recipe);
-  } else if (bro && asksObtain) {
-    answers.push(`${bro.name}: ${bro.recipe} (Bros Machine).`);
-  }
-
-  // Ritual recipes
-  const ritual = DB.rituals.find((r) => q.includes(normalize(r.name)) || q.includes(normalize(r.result)));
-  if (ritual && (asksRecipe || asksObtain)) {
-    answers.push(`${ritual.name}: ${ritual.recipe} → ${ritual.result}.`);
-  }
-
-  // Grail obtain methods
-  if (asksObtain) {
-    const grail = DB.grails.find((g) => q.includes(normalize(g.name)));
-    if (grail) {
-      answers.push(`${grail.name}: ${grail.obtain}.`);
+  if (asksRecipe || asksObtain) {
+    for (const bro of DB.bros) {
+      const index = q.indexOf(normalize(bro.name));
+      if (index < 0) continue;
+      add(asksRecipe ? `${bro.name}: ${bro.recipe}.` : `${bro.name}: ${bro.recipe} (Bros Machine).`, index);
+    }
+    for (const ritual of DB.rituals) {
+      const index = Math.max(q.indexOf(normalize(ritual.name)), q.indexOf(normalize(ritual.result)));
+      if (index < 0) continue;
+      add(`${ritual.name}: ${ritual.recipe} → ${ritual.result}.`, index);
+    }
+    if (asksObtain) {
+      for (const grail of DB.grails) {
+        const index = q.indexOf(normalize(grail.name));
+        if (index >= 0) add(`${grail.name}: ${grail.obtain}.`, index);
+      }
     }
   }
 
-  const catalogAnswer = (bro && (asksRecipe || asksObtain)) || (ritual && (asksRecipe || asksObtain)) ? null : answerFromCatalog(question);
-  if (catalogAnswer) answers.push(catalogAnswer);
+  const catalogAnswer = answerFromCatalog(question);
+  const mentionedUnit = findAllUnits(question, UNITS)[0];
+  add(catalogAnswer, mentionedUnit ? Math.max(0, q.indexOf(normalize(mentionedUnit[0]))) : firstIndex(/\b(top|richest|highest|rarest|over|above|under|below)\b/));
 
   const updatesAnswer = answerFromUpdates(question);
-  if (updatesAnswer) answers.push(updatesAnswer);
+  add(updatesAnswer, firstIndex(/\b(update|patch|changelog)\b/));
+
   const asksBestOG = RANKING_WORDS.test(q) && /\bog\b/.test(q) && /\b(obtainable|obtain|available)\b/.test(q);
   for (const rule of RULES) {
-    if (!rule.test.test(q)) continue;
+    const match = rule.test.exec(q);
+    if (!match) continue;
     if ((asksBestOG || hasSpecificSource(q)) && rule.answer === bestObtainableOGAnswer) continue;
     const answer = rule.answer();
     if (personalAnswer && personalAnswer.toLowerCase().includes(answer.toLowerCase())) continue;
-    if (!answers.includes(answer)) answers.push(answer);
+    add(answer, match.index ?? 0);
   }
-  return answers.length ? [...new Set(answers)].join("\n") : null;
+
+  if (!answers.length) return null;
+
+  // If a prompt has multiple distinct requested domains, refuse a partial local
+  // answer. The full original prompt is sent to the AI/retrieval path instead.
+  const requested = [
+    { kind: "personal-name", test: /\b(my name|who am i|what is my name|what s my name)\b/ },
+    { kind: "personal-age", test: /\b(my age|how old am i|what age am i|how old are you|how old is sammy|sammy age)\b/ },
+    { kind: "personal-favorite", test: /\b(fav|favorite|favourite)\b/ },
+    { kind: "personal-pet", test: /\b(my cat|my cats|my pet|my pets|cat name|pet name)\b/ },
+    { kind: "income", test: /\b(income|earn|earning|per second|money making|money maker|how much)\b/ },
+    { kind: "rarity", test: /\b(rarity|what rarity|which rarity|tier)\b/ },
+    { kind: "existence", test: /\b(exist|exists|how many|count|quantity|stock)\b/ },
+    { kind: "appearance", test: /\b(look like|looks like|appearance|visual|resemble|resembles)\b/ },
+    { kind: "release", test: /\b(came out|come out|released|release|added|introduced|debuted|debut)\b/ },
+    { kind: "block", test: /\b(lucky block|lucky blocks|block drops?|come out of|comes out of|drops? from)\b/ },
+    { kind: "recipe", test: /\b(recipe|ingredients?|how to craft|how do i craft|combine)\b/ },
+  ].filter((intent) => intent.test.test(q));
+
+  if (requested.length > 1) {
+    const answerText = answers.map((entry) => entry.text);
+    const hasNameAnswer = answerText.some((answer) => /\bsammy\b/i.test(answer));
+    const hasAgeAnswer = answerText.some((answer) => answer.includes(getSammyAgeToken()));
+    const hasPetAnswer = answerText.some((answer) => /\bnova\b/i.test(answer));
+    const asksKnownFavorite = /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b|\b(?:fav|favorite|favourite)\s+(?:brainrot|unit|mutation)\b/.test(q);
+    const hasLocalVisual = visualAnswer !== null;
+    const hasLocalRelease = releaseAnswer !== null;
+    const hasLocalBlock = luckyBlockAnswer !== null;
+    const hasLocalRecipe = DB.bros.some((bro) => q.includes(normalize(bro.name)))
+      || DB.rituals.some((ritual) => q.includes(normalize(ritual.name)) || q.includes(normalize(ritual.result)));
+    const fields = requestedFields(q);
+    const namedUnits = findAllUnits(question, UNITS);
+    const hasLocalCatalog = catalogAnswer !== null;
+    const unresolved =
+      (requested.some((intent) => intent.kind === "personal-name") && !hasNameAnswer) ||
+      (requested.some((intent) => intent.kind === "personal-age") && !hasAgeAnswer) ||
+      (requested.some((intent) => intent.kind === "personal-favorite") && !asksKnownFavorite && !personalAnswer) ||
+      (requested.some((intent) => intent.kind === "personal-pet") && !hasPetAnswer) ||
+      (requested.some((intent) => intent.kind === "appearance") && !hasLocalVisual) ||
+      (requested.some((intent) => intent.kind === "release") && !hasLocalRelease) ||
+      (requested.some((intent) => intent.kind === "block") && !hasLocalBlock) ||
+      (requested.some((intent) => intent.kind === "recipe") && !hasLocalRecipe) ||
+      ((fields.income || fields.rarity || fields.exists) && namedUnits.length > 0 && !hasLocalCatalog && !answerHighestIncomeBrainrot(question));
+    if (unresolved) return null;
+  }
+
+  return answers
+    .sort((a, b) => a.index - b.index || a.order - b.order)
+    .map((entry) => entry.text)
+    .join("\n");
 }
