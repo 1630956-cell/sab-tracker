@@ -229,6 +229,7 @@ export const askGemini = createServerFn({ method: "POST" })
             content: `You are the expert AI for the Roblox game "Steal a Brainrot" (created by SpyderSammy / Do Big Studios).
 
 STRICT OUTPUT FORMAT:
+- For multi-part questions or clue chains, concatenate each answer in the exact prompt order without spaces (e.g. "my name and favorite taco" -> "sammycarneasada").
 - Return ONLY 1 SINGLE LOWERCASE WORD with NO spaces, NO punctuation, and NO sentences.
 - Never output bullet points, labels, or conversational intros.
 - Examples of valid responses: "celestialpegasus", "sammynovacarneasada", "strawberryelephant", "none".
