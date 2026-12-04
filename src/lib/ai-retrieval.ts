@@ -1,4 +1,5 @@
 import { AI_CONTEXT, AI_CONTEXT_CORE } from "./ai-context";
+import { getSeasonalKnowledgeContext } from "./quick-answers";
 
 const STOP_WORDS = new Set([
   "what", "is", "the", "a", "an", "how", "do", "does", "can", "i", "you", "it",
@@ -50,7 +51,7 @@ function lruSet(cache: Map<string, CacheValue>, key: string, value: string): voi
 
 // Build the inverted index once when this module is loaded. Query work is proportional
 // to postings for the query's terms, not to the full context length.
-const contextLines = AI_CONTEXT.split("\n");
+const contextLines = `${AI_CONTEXT}\n\n${getSeasonalKnowledgeContext()}`.split("\n");
 const postings = new Map<string, Posting[]>();
 const documentFrequency = new Map<string, number>();
 
