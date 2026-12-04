@@ -272,14 +272,14 @@ function buildContainerDropContext(): string {
     const drops = raw.flatMap((value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return [];
       const drop = value as Record<string, unknown>;
-      if (typeof drop.name !== "string") return [];
+      if (typeof drop["name"] !== "string") return [];
       const details = [
-        typeof drop.rarity === "string" ? drop.rarity : null,
-        typeof drop.income === "string" ? drop.income : null,
-        typeof drop.chance === "string" ? `${drop.chance} chance` : null,
-        typeof drop.visual === "string" ? `visual: ${drop.visual}` : null,
+        typeof drop["rarity"] === "string" ? drop["rarity"] : null,
+        typeof drop["income"] === "string" ? drop["income"] : null,
+        typeof drop["chance"] === "string" ? `${drop["chance"]} chance` : null,
+        typeof drop["visual"] === "string" ? `visual: ${drop["visual"]}` : null,
       ].filter((part): part is string => Boolean(part));
-      return [details.length ? `${drop.name} (${details.join("; ")})` : drop.name];
+      return [details.length ? `${drop["name"]} (${details.join("; ")})` : drop["name"]];
     });
     if (drops.length) lines.push(`- ${label}: ${drops.join(", ")}`);
   }
