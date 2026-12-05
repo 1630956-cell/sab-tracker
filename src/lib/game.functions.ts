@@ -365,7 +365,7 @@ async function generateAiContent(
   history: { role: "user" | "assistant"; content: string }[],
   needsSearch: boolean,
 ): Promise<string> {
-  const { streamChatCompletion } = await import("@lovable.dev/ai-gateway");
+  const { generateChatCompletion } = await import("@lovable.dev/ai-gateway");
   const historyText = history.map((item) => `${item.role === "assistant" ? "Sammy" : "User"}: ${item.content}`).join("\n");
   const messages = [
     { role: "system" as const, content: systemPrompt },
@@ -376,18 +376,12 @@ async function generateAiContent(
         : prompt,
     },
   ];
-  const stream = await streamChatCompletion({
+  const response = await generateChatCompletion({
     model: "google/gemini-3.8-flash",
     ...(needsSearch ? { tools: [{ type: "google_search" }] } : {}),
     messages,
   });
-  let content = "";
-  for await (const event of stream) {
-    if ("choices" in event) {
-      for (const choice of event.choices) content += choice.delta.content ?? "";
-    }
-  }
-  return content;
+  return response.choices[0]?.message?.content ?? "";
 }
 
 async function generateAiContentShared(key: string | null, factory: () => Promise<string>): Promise<string> {
