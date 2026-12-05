@@ -4,7 +4,7 @@ import { UNITS } from "./codex-data";
 import { existsForWithAdditional } from "./mutation-exists-additional";
 import { MUTATIONS } from "./mutations";
 import { getSammyPersonalFactsAnswer } from "./sammy-personal-facts";
-import { confirmedBrainrotAnswer } from "./confirmed-brainrots";
+import { CONFIRMED_BRAINROTS, confirmedBrainrotAnswer } from "./confirmed-brainrots";
 import { getVerifiedBrainrotDataCorrection } from "./brainrot-data-corrections";
 
 type Rule = { test: RegExp; answer: () => string };
@@ -831,7 +831,7 @@ function getTopUnitToken(q: string): string | null {
 function getUnitRequestedFieldToken(unit: Unit, q: string): string | null {
   const fieldRules: { kind: string; regex: RegExp; value: string }[] = [
     { kind: "rarity", regex: /\b(rarity|rarities|what rarity|which rarity|tier|what tier|which tier)\b/g, value: String(unit[1] ?? "") },
-    { kind: "income", regex: /\b(income|earn(?:s|ing)?|per second|money|cash|dollars?|makes?|making|generates?|produces?|how much|\/s|ps)\b/g, value: getUnitIncomeDisplay(unit) },
+    { kind: "income", regex: /\b(income|earn(?:s|ing)?|per second|money|cash|dollars?|makes?|making|generates?|produces?|how much|\/s|ps)\b/g, value: getUnitIncomeDisplay(unit).replace(/\/\s*s\b/gi, "") },
     { kind: "existence", regex: /\b(exist(?:s|ence|ing)?|spawn(?:ed)?|how many|count|quantity|stock|owned)\b/g, value: unit[6] == null ? "unknown" : String(unit[6]) },
     { kind: "obtain", regex: /\b(obtain(?:ed|able|ment)?|get|find|spawn|source|where)\b/g, value: String(unit[4] ?? "") },
   ];
@@ -843,12 +843,15 @@ function getUnitRequestedFieldToken(unit: Unit, q: string): string | null {
   return selected.map((item) => toAnswerToken(item.value)).join("");
 }
 
-function extractConcatenatedFacts(question: string): string | null {
+export type RiddleResult = { answer: string; clues: { clue: string; answer: string }[] };
+
+export function solveKnownRiddle(question: string): RiddleResult | null {
   const q = normalize(question)
     .replace(/\bfav kid of tacos?\b/g, "fav kind of tacos")
     .replace(/\bfav kind tacos?\b/g, "fav kind of tacos");
   if (!q) return null;
 
+  if (NEEDS_WEB.test(q)) return null;
   const slots: AnswerSlot[] = [];
   const addPattern = (kind: string, regex: RegExp, resolve: () => string | null) => {
     const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
@@ -864,7 +867,7 @@ function extractConcatenatedFacts(question: string): string | null {
   addPattern("age", /\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/, () => getSammyAgeToken());
   addPattern("favorite-taco", /\b(?:fav|favorite|favourite)\s+(?:(?:kind|kid|type|style)\s+(?:of\s+)?)?tacos?\b/, () => "carneasada");
   addPattern("favorite-brainrot", /\b(?:fav|favorite|favourite)\s+(?:brainrot|unit)\b/, () => "meowl");
-  addPattern("favorite-mutation", /\b(?:fav|favorite|favourite)\s+mutation\b/, () => "yinyang");
+  addPattern("favorite-mutation", /\b(?:fav|favorite|favourite)\s+mutation\b/, () => "yingyang");
   addPattern("pet-name", /\b(?:my\s+)?(?:cat|cats|pet)(?:\s+name)?\b/, () => "nova");
   addPattern("creator", /\b(?:who created|who made|creator of|game creator|game owner)\b/, () => "sammy");
   addPattern("studio", /\b(?:which|what)\s+(?:studio|company)\b|\b(?:studio|company)\s+(?:name|is)\b/, () => "dobigstudios");
@@ -902,18 +905,45 @@ function extractConcatenatedFacts(question: string): string | null {
     return best ? toAnswerToken(best[0]) : null;
   });
 
-  // Named-unit questions can contribute one or more requested fields. This makes
-  // chains such as "my name + Kitsune income + rarity" work without a special case.
+  // Bind each field to its own named-unit span, never the entire question.
   const requested = requestedFields(q);
   const asksObtain = /\b(obtain|obtained|get|find|where|source|spawn)\b/.test(q);
-  if (requested.income || requested.rarity || requested.exists || asksObtain) {
-    for (const unit of findAllUnits(question, UNITS)) {
-      const value = getUnitRequestedFieldToken(unit, q);
-      if (!value) continue;
-      const nameIndex = q.indexOf(normalize(unit[0]));
-      slots.push({ index: nameIndex >= 0 ? nameIndex : 0, end: (nameIndex >= 0 ? nameIndex : 0) + normalize(unit[0]).length, kind: "unit-fields", value });
+  const unitSpans = findAllUnits(question, UNITS).map((unit) => ({
+    unit, index: q.indexOf(normalize(unit[0])),
+  })).filter((entry) => entry.index >= 0).sort((a, b) => a.index - b.index);
+  let unresolvedUnit = false;
+  for (const [position, entry] of unitSpans.entries()) {
+    const nextUnit = unitSpans[position + 1]?.index ?? q.length;
+    const nextFact = slots.filter((slot) => slot.index > entry.index).sort((a, b) => a.index - b.index)[0]?.index ?? q.length;
+    const end = Math.min(nextUnit, nextFact);
+    const local = q.slice(entry.index, end);
+    const reskin = /\breskin\b/.test(local) ? confirmedBrainrotAnswer(local) : null;
+    const fields = requestedFields(local);
+    let value = reskin ? toAnswerToken(reskin) : getUnitRequestedFieldToken(entry.unit, local);
+    const mutation = fields.exists ? findRequestedMutation(local) : null;
+    if (mutation) {
+      const count = existsForWithAdditional(entry.unit[0], mutation);
+      value = count === null ? null : String(count);
     }
+    if (value && !/unknown/.test(value)) {
+      slots.push({ index: entry.index, end, kind: "unit-fields", value });
+    } else if (fields.income || fields.rarity || fields.exists || /\breskin\b/.test(local)) unresolvedUnit = true;
   }
+  for (const unit of CONFIRMED_BRAINROTS) {
+    const alias = unit.aliases.find((name) => ` ${q} `.includes(` ${name} `));
+    if (!alias) continue;
+    const index = q.indexOf(alias);
+    const next = slots.filter((slot) => slot.index > index).sort((a, b) => a.index - b.index)[0]?.index ?? q.length;
+    const local = q.slice(index, next);
+    if (/\breskin\b/.test(local) && unit.reskinOf) slots.push({ index, end: next, kind: "reskin", value: toAnswerToken(unit.reskinOf) });
+    else if (/\b(income|rarity|exists?|count|money)\b/.test(local)) unresolvedUnit = true;
+  }
+  if (unresolvedUnit) return null;
+  addPattern("best-secret", /\b(?:best|highest|strongest|top) secret(?: in the game)?\b/, () => {
+    if (hasSpecificSource(q)) return null;
+    const best = UNITS.filter((unit) => unit[1] === "Secret").sort((a, b) => (getUnitBaseIncome(b) ?? 0) - (getUnitBaseIncome(a) ?? 0))[0];
+    return best?.[0] ?? null;
+  });
 
   // Update/date, Lucky Block and recipe requests are included when their local data
   // can resolve them. Unknown portions are deliberately not fabricated.
@@ -975,7 +1005,27 @@ function extractConcatenatedFacts(question: string): string | null {
     (/\b(recipe|ingredients?|how do i craft|how to craft|combine)\b/.test(q) && !kinds.has("recipe") && !DB.rituals.some((ritual) => (q.includes(normalize(ritual.name)) || q.includes(normalize(ritual.result))) && /\b(recipe|ingredients?|craft|combine)\b/.test(q)));
   if (unresolved) return null;
 
-  return deduped.map((slot) => slot.value).join("");
+  // Explicit separators with an unsupported clue must not silently disappear.
+  const separators = [...q.matchAll(/\b(?:and|plus|then|followed by|combined with)\b/g)];
+  let segmentStart = 0;
+  for (const separator of [...separators, { index: q.length, 0: "" }]) {
+    const end = separator.index ?? q.length;
+    const segment = q.slice(segmentStart, end).trim();
+    const hasSlot = slots.some((slot) => slot.index >= segmentStart && slot.index < end);
+    const fieldContinuation = /^(?:its )?(?:income|rarity|exist(?:s|ence)?(?: count)?)$/.test(segment);
+    if (segment && !hasSlot && !fieldContinuation) return null;
+    segmentStart = end + separator[0].length;
+  }
+  const pieces = q.split(/\b(?:and|plus|then|followed by|combined with)\b/).map((part) => part.trim()).filter(Boolean);
+  if (pieces.some((part) => /\bfav(?:orite|ourite)?\b/.test(part) && !/\b(tacos?|brainrot|unit|mutation)\b/.test(part))) return null;
+  return {
+    answer: deduped.map((slot) => slot.value).join(""),
+    clues: deduped.map((slot) => ({ clue: q.slice(slot.index, slot.end).trim(), answer: slot.value })),
+  };
+}
+
+function extractConcatenatedFacts(question: string): string | null {
+  return solveKnownRiddle(question)?.answer ?? null;
 }
 
 export function isConcatenatedAnswerQuestion(question: string): boolean {
@@ -1017,7 +1067,7 @@ const RULES: Rule[] = [
 /** Fast deterministic lookup. Results (including misses) are cached per server process. */
 export function quickAnswer(question: string): string | null {
   const key = normalize(question);
-  if (!key) return null;
+  if (!key || NEEDS_WEB.test(key)) return null;
   const cached = lruGet(quickAnswerCache, key);
   if (cached !== undefined || quickAnswerCache.has(key)) return cached ?? null;
   const answer = computeQuickAnswer(question);
@@ -1085,7 +1135,7 @@ function computeQuickAnswer(question: string): string | null {
   if (concatenatedFacts) return concatenatedFacts;
 
   const q = normalize(question);
-  if (!q) return null;
+  if (!q || /\b(riddle|puzzle|decode|decipher|brain teaser)\b/.test(q)) return null;
   const answers: { text: string; index: number; order: number }[] = [];
   let sequence = 0;
   const firstIndex = (pattern: RegExp, fallback = 0): number => {
@@ -1120,7 +1170,7 @@ function computeQuickAnswer(question: string): string | null {
   const personalAnswer = getSammyPersonalFactsAnswer(question);
   add(personalAnswer, firstIndex(/\b(my name|who am i|my age|how old|favorite|favourite|fav|my cat|my pet)\b/));
 
-  if (/\b(?:my name|who am i|what is my name|what s my name)\b/.test(q)) {
+  if (!personalAnswer && /\b(?:my name|who am i|what is my name|what s my name)\b/.test(q)) {
     add("Sammy", firstIndex(/\b(?:my name|who am i|what is my name|what s my name)\b/));
   }
   if (/\b(?:my age|age|how old am i|what age am i|what is my age|what s my age|how old are you|how old is sammy|sammy age|sammy s age)\b/.test(q)) {
@@ -1161,7 +1211,7 @@ function computeQuickAnswer(question: string): string | null {
     }
   }
 
-  const catalogAnswer = answerFromCatalog(question);
+  const catalogAnswer = asksRecipe && !/\b(income|per second|money|rarity|exists?|count)\b/.test(q) ? null : answerFromCatalog(question);
   const mentionedUnit = findAllUnits(question, UNITS)[0];
   add(catalogAnswer, mentionedUnit ? Math.max(0, q.indexOf(normalize(mentionedUnit[0]))) : firstIndex(/\b(top|richest|highest|rarest|over|above|under|below)\b/));
 

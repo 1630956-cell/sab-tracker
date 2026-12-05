@@ -41,3 +41,6 @@ use the editor.
 - Colors are oklch tokens in `src/styles.css` with `:root,.dark` and `.light` blocks; the theme toggle flips the `<html>` class and saves to localStorage (an inline head script applies it before paint) — components must use tokens only so both themes work.
 - Obvious questions are answered instantly from preset data in `src/lib/quick-answers.ts` (client and server) before any AI call — saves credits and wait time; news/leaks always go to the AI.
 - The AI abuse filter (`src/lib/abuse-guard.ts`) runs before quick answers and the AI, on client and server; the server also caches answers per normalized question — protects AI credits. The Codex tab data in `src/lib/codex-data.ts` is generated from the user's database bundle — update `public/sab-db.json`, then run `python3 scripts/regenerate-data.py` rather than hand-editing derived files.
+
+- Riddle slots bind stats and reskins to each named unit span and expose an ordered breakdown; prevents cross-clue field contamination and supports client-local solving.
+- Correction submission UUIDs are private status-only capability receipts stored on the submitting browser; never list private questions or permit approval through public endpoints.

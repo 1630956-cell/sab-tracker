@@ -11,6 +11,7 @@ import { getTrustedClientKey } from "./trusted-client";
 import { answerRetentionMs, isTimeSensitiveQuestion, isUsableAiAnswer, needsWebSearch } from "./answer-policy";
 import { formatAnswer } from "./answer-format";
 import { getSabWikiKnowledge } from "./sab-wiki";
+import { validReceiptIds } from "./correction-receipts";
 
 const tracker = new RepeatTracker();
 const MAX_VERSIONED_CACHE_ENTRIES = 700;
@@ -403,7 +404,7 @@ async function generateAiContentShared(key: string | null, factory: () => Promis
   }
 }
 
-/** Stores a correction as an unverified suggestion; only an administrator verifies it in Supabase. */
+/** Private submissions stay unverified. The random receipt only grants access to status. */
 export const submitAnswerCorrection = createServerFn({ method: "POST" })
   .inputValidator((d: { question: string; suggestedAnswer: string }) => ({
     question: typeof d?.question === "string" ? d.question.trim().slice(0, 1_000) : "",
@@ -428,17 +429,34 @@ export const submitAnswerCorrection = createServerFn({ method: "POST" })
     try {
       const client = await getSupabaseCacheClient();
       if (!client) return { ok: false, error: "Correction storage is not configured yet." };
+      const id = crypto.randomUUID();
+      const createdAt = new Date().toISOString();
       const { error } = await client.from("sammy_knowledge_suggestions").insert({
+        id,
+        created_at: createdAt,
         question: data.question,
         suggested_answer: data.suggestedAnswer,
         status: "pending",
       });
       if (error) return { ok: false, error: "Couldn't save that correction. Please try again." };
       correctionSubmissions.set(submissionKey, now);
-      return { ok: true, error: null };
+      return { ok: true, error: null, receipt: { id, createdAt, status: "pending" } };
     } catch {
       return { ok: false, error: "Couldn't save that correction. Please try again." };
     }
+  });
+
+/** Receipt-scoped status only: never expose another submission's question or answer. */
+export const getCorrectionStatuses = createServerFn({ method: "POST" })
+  .inputValidator((input: { ids: string[] }) => ({ ids: validReceiptIds(input?.ids) }))
+  .handler(async ({ data }) => {
+    if (!data.ids.length) return { rows: [], error: null };
+    try {
+      const client = await getSupabaseCacheClient();
+      const { data: rows, error } = await client.from("sammy_knowledge_suggestions")
+        .select("id, status, created_at").in("id", data.ids).limit(50);
+      return { rows: error ? [] : rows ?? [], error: error ? "Couldn't refresh review status." : null };
+    } catch { return { rows: [], error: "Couldn't refresh review status." }; }
   });
 
 export const getLiveStats = createServerFn({ method: "GET" }).handler(async () => {

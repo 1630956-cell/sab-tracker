@@ -4,7 +4,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
 import { BRAND, brandMeta } from "@/lib/brand";
 import { GAME, SAMMY, UPDATES, nextET } from "@/lib/game-data";
-import { askGemini, getLiveStats, submitAnswerCorrection } from "@/lib/game.functions";
+import { askGemini, getLiveStats } from "@/lib/game.functions";
+import { AskPanel } from "@/components/AskPanel";
 import { DatabasePanel } from "@/components/DatabasePanel";
 import { DB } from "@/lib/brainrot-db";
 import { CodexPanel } from "@/components/CodexPanel";
@@ -62,14 +63,14 @@ function ThemeToggle() {
 }
 
 const TABS = [
+  { id: "ask", icon: Bot, label: "Riddler / Ask AI" },
+  { id: "database", icon: Database, label: "Database" },
   { id: "updates", icon: History, label: "Update log" },
   { id: "codex", icon: BookOpen, label: "Brainrot Codex" },
   { id: "base", icon: Wallet, label: "Base yield" },
   { id: "trade", icon: ArrowLeftRight, label: "Trade lab" },
   { id: "report", icon: Flag, label: "Report / suggest" },
-  { id: "database", icon: Database, label: "Database" },
   { id: "sammy", icon: Users, label: "Sammy & the game" },
-  { id: "ask", icon: Bot, label: "Ask AI" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -101,6 +102,7 @@ function Home() {
           <span className="font-display text-sm sm:text-base">{BRAND.name}</span>
         </div>
         <div className="flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={() => { setTab("ask"); document.getElementById("tracker-sections")?.scrollIntoView({ block: "start" }); }}><Bot /><span className="hidden sm:inline">Riddler</span></Button>
         <ThemeToggle />
         <Button asChild size="sm"><a href={GAME.url} target="_blank" rel="noreferrer">Play <ArrowUpRight /></a></Button>
         </div>
@@ -160,7 +162,7 @@ function Home() {
 
         <IncomingPanel />
 
-        <nav aria-label="Tracker sections" className="tracker-tabs flex gap-1 overflow-x-auto border-b border-border pb-1">
+        <nav id="tracker-sections" aria-label="Tracker sections" className="tracker-tabs scroll-mt-20 flex gap-1 overflow-x-auto border-b border-border pb-1">
           {TABS.map((t) => (
             <Button key={t.id} variant="ghost" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className={`shrink-0 rounded-md px-3 text-xs ${tab === t.id ? "bg-primary/10 text-primary" : "text-muted-foreground"}`}><t.icon className="h-4 w-4" />{t.label}</Button>
           ))}
@@ -213,68 +215,6 @@ function Home() {
         {BRAND.name} · fan-made, not affiliated with Roblox or {GAME.groupName}
       </footer>
     </div>
-  );
-}
-
-function AskPanel() {
-  const ask = useServerFn(askGemini);
-  const submitCorrection = useServerFn(submitAnswerCorrection);
-  const [prompt, setPrompt] = useState("What is the newest Steal a Brainrot update and what did it add?");
-  const [out, setOut] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [history, setHistory] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
-  const [showCorrection, setShowCorrection] = useState(false);
-  const [correctedAnswer, setCorrectedAnswer] = useState("");
-  const [correctionStatus, setCorrectionStatus] = useState<string | null>(null);
-  const [savingCorrection, setSavingCorrection] = useState(false);
-  const presets = ["What's the newest update?", "What events are coming next?", "Latest news about SpyderSammy", "When is the next update and what's leaked?", "Any active codes?"];
-  async function run(p = prompt) {
-    const question = p.trim();
-    if (!question) { setOut("Please enter a question first."); return; }
-    setLoading(true); setOut(null); setCorrectionStatus(null); setShowCorrection(false); setCorrectedAnswer("");
-    try {
-      const r = await ask({ data: { prompt: question, history } });
-      const answer = r.error ?? r.text ?? "Sammy couldn't answer that. Please try again.";
-      setOut(answer);
-     setHistory((old) =>
-  [
-    ...old,
-    { role: "user" as const, content: question },
-    { role: "assistant" as const, content: answer },
-  ].slice(-6)
-);
-    } catch {
-      setOut("Couldn't reach Sammy right now. Check your connection and try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-  return (
-    <section className="space-y-4 py-4">
-      <div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-lg border border-primary/25 bg-primary/10 text-primary"><Bot className="h-6 w-6" /></div><div><h2 className="text-lg font-semibold">Ask AI</h2><p className="text-xs text-muted-foreground">{GAME.name}</p></div></div>
-      <div className="flex flex-wrap gap-2">{presets.map((p) => <Button key={p} variant="outline" size="sm" disabled={loading} onClick={() => { setPrompt(p); run(p); }} className="h-auto max-w-full whitespace-normal py-2 text-left">{p}</Button>)}</div>
-      <textarea aria-label="Your question" value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!loading) void run(); } }} rows={3} className="w-full rounded-xl border border-input bg-background p-3 text-sm outline-none transition focus:border-primary" placeholder="Ask anything about Steal a Brainrot…" />
-      <Button disabled={loading} onClick={() => run()}>{loading ? <LoaderCircle className="animate-spin" /> : <Send />}{loading ? "Thinking…" : "Ask AI"}</Button>
-      {out && <div className="animate-rise border-l-2 border-primary bg-secondary/40 p-4"><div className="mb-3 flex items-center justify-between"><Bot className="h-4 w-4 text-primary" /><Button variant="ghost" size="icon" aria-label={copied ? "Answer copied" : "Copy answer"} title={copied ? "Copied" : "Copy answer"} onClick={async () => { try { await navigator.clipboard.writeText(out); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); } }}>{copied ? <Check /> : <Copy />}</Button></div><div className="whitespace-pre-wrap break-words text-sm leading-7">{out}</div></div>}
-      {out && <div className="space-y-2">
-        <Button variant="link" size="sm" type="button" onClick={() => { setShowCorrection((value) => !value); setCorrectionStatus(null); }} className="text-xs text-muted-foreground underline">Suggest a correction</Button>
-        {showCorrection && <div className="space-y-2 rounded-lg border border-border p-3">
-          <textarea value={correctedAnswer} onChange={(e) => setCorrectedAnswer(e.target.value)} rows={2} maxLength={2000} className="w-full rounded-lg border border-input bg-background p-2 text-sm" placeholder="Enter the verified correct answer…" />
-          <Button variant="secondary" size="sm" type="button" disabled={savingCorrection || correctedAnswer.trim().length < 2} onClick={async () => {
-            setSavingCorrection(true); setCorrectionStatus(null);
-            try {
-              const result = await submitCorrection({ data: { question: prompt, suggestedAnswer: correctedAnswer } });
-              setCorrectionStatus(result.ok ? "Correction submitted for review. It won't become a verified answer until approved." : result.error);
-              if (result.ok) { setCorrectedAnswer(""); setShowCorrection(false); }
-            } catch { setCorrectionStatus("Couldn't submit the correction. Please try again."); }
-            finally { setSavingCorrection(false); }
-          }} className="rounded-lg bg-secondary px-3 py-1.5 text-xs font-medium disabled:opacity-50">{savingCorrection ? "Submitting…" : "Submit correction"}</Button>
-        </div>}
-        {correctionStatus && <p className="text-xs text-muted-foreground">{correctionStatus}</p>}
-      </div>}
-      {history.length > 0 && <Button variant="ghost" size="sm" disabled={loading} type="button" onClick={() => { setHistory([]); setOut(null); setCorrectionStatus(null); }} className="text-xs text-muted-foreground underline"><Trash2 />Clear conversation</Button>}
-    </section>
   );
 }
 
